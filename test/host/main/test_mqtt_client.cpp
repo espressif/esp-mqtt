@@ -454,6 +454,26 @@ SCENARIO("MQTT Client Operation")
                             MQTT_CLIENT_STATE_NOT_STARTED);
                 }
             }
+            SECTION("enqueue stores a complete preallocated packet") {
+                std::string payload(2048, 'x');
+                int id = esp_mqtt_client_enqueue(client.get(), "test/owned",
+                                                 payload.data(), payload.size(),
+                                                 1, 0, true);
+                REQUIRE(id > 0);
+                REQUIRE(esp_mqtt_client_get_outbox_size(client.get()) >
+                        static_cast<int>(payload.size()));
+            }
+            SECTION("QoS 1 publish larger than the buffer stores one complete packet") {
+                std::string payload(4096, 'x');
+                int id = esp_mqtt_client_publish(client.get(), "t/big", payload.data(),
+                                                 payload.size(), 1, 0);
+                REQUIRE(id > 0);
+                const int expected_size = static_cast<int>(mqtt_msg_publish_required_size("t/big", payload.size(), 1));
+                REQUIRE(esp_mqtt_client_get_outbox_size(client.get()) == expected_size);
+                REQUIRE(esp_mqtt_client_publish(client.get(), "t/big", payload.data(),
+                                                payload.size(), 0, 0) == -1);
+                REQUIRE(esp_mqtt_client_get_outbox_size(client.get()) == expected_size);
+            }
             SECTION("client packet IDs remain sequential") {
                 xQueueCreateMutex_IgnoreAndReturn(
                     reinterpret_cast<QueueHandle_t>(&mtx));
@@ -599,7 +619,160 @@ SCENARIO("MQTT Client Operation")
                 }));
 #endif
             }
+            SECTION("outbox limit enforces required buffer size before allocation") {
+                esp_transport_write_Stub(capture_last_packet_write);
+                test_mqtt_client_set_connected(
+                    client.get(), reinterpret_cast<esp_transport_handle_t>(&transport));
+                const size_t single_msg_size = mqtt_msg_publish_required_size("t", 1, 1);
+                config.outbox.limit = single_msg_size;
+                REQUIRE(esp_mqtt_set_config(client.get(), &config) == ESP_OK);
+                int first_id = esp_mqtt_client_enqueue(client.get(), "t", "x",
+                                                       0, 1, 0, true);
+                REQUIRE(first_id > 0);
+                REQUIRE(esp_mqtt_client_get_outbox_size(client.get()) ==
+                        static_cast<int>(single_msg_size));
+                REQUIRE(esp_mqtt_client_enqueue(client.get(), "t", "x",
+                                                0, 1, 0, true) == -2);
+                REQUIRE(esp_mqtt_client_publish(client.get(), "t", "x",
+                                                1, 1, 0) == -2);
+                esp_mqtt_topic_t topics[] = {
+                    {.filter = "t/1", .qos = 1},
+                    {.filter = "t/2", .qos = 1},
+                };
+                REQUIRE(esp_mqtt_client_subscribe_single(client.get(), "t", 1) == -2);
+                REQUIRE(esp_mqtt_client_subscribe_multiple(client.get(), topics, 2) == -2);
+                REQUIRE(esp_mqtt_client_get_outbox_size(client.get()) ==
+                        static_cast<int>(single_msg_size));
+#if CONFIG_MQTT_MSG_ID_INCREMENTAL
+                config.outbox.limit = 0;
+                REQUIRE(esp_mqtt_set_config(client.get(), &config) == ESP_OK);
+                REQUIRE(esp_mqtt_client_enqueue(client.get(), "t", "x",
+                                                0, 1, 0, true) == first_id + 1);
+#endif
+            }
+            SECTION("subscribe_multiple rejects topic list exceeding outbox limit on empty outbox") {
+                esp_transport_write_Stub(capture_last_packet_write);
+                test_mqtt_client_set_connected(
+                    client.get(), reinterpret_cast<esp_transport_handle_t>(&transport));
+                esp_mqtt_topic_t topics[] = {
+                    {.filter = "topic/one/filter", .qos = 1},
+                    {.filter = "topic/two/filter", .qos = 1},
+                };
+                const size_t sub_size = mqtt_msg_subscribe_required_size(topics, 2);
+                REQUIRE(sub_size > 16);
+                config.outbox.limit = 16;
+                REQUIRE(esp_mqtt_set_config(client.get(), &config) == ESP_OK);
+                REQUIRE(esp_mqtt_client_subscribe_multiple(client.get(), topics, 2) == -2);
+                REQUIRE(esp_mqtt_client_get_outbox_size(client.get()) == 0);
+#if CONFIG_MQTT_MSG_ID_INCREMENTAL
+                config.outbox.limit = sub_size;
+                REQUIRE(esp_mqtt_set_config(client.get(), &config) == ESP_OK);
+                REQUIRE(esp_mqtt_client_subscribe_multiple(client.get(), topics, 2) == 1);
+                REQUIRE(esp_mqtt_client_get_outbox_size(client.get()) ==
+                        static_cast<int>(sub_size));
+#endif
+            }
+            SECTION("unsubscribe ignores outbox limit") {
+                esp_transport_write_Stub(capture_last_packet_write);
+                test_mqtt_client_set_connected(
+                    client.get(), reinterpret_cast<esp_transport_handle_t>(&transport));
+                const size_t single_msg_size = mqtt_msg_publish_required_size("t", 1, 1);
+                config.outbox.limit = single_msg_size;
+                REQUIRE(esp_mqtt_set_config(client.get(), &config) == ESP_OK);
+                REQUIRE(esp_mqtt_client_enqueue(client.get(), "t", "x",
+                                                0, 1, 0, true) > 0);
+                REQUIRE(esp_mqtt_client_get_outbox_size(client.get()) ==
+                        static_cast<int>(single_msg_size));
+                REQUIRE(esp_mqtt_client_subscribe_single(client.get(), "t", 1) == -2);
+                REQUIRE(esp_mqtt_client_unsubscribe(client.get(), "t") > 0);
+                REQUIRE(esp_mqtt_client_get_outbox_size(client.get()) >
+                        static_cast<int>(single_msg_size));
+            }
+            SECTION("publish and enqueue reject invalid payload and empty topic") {
+                REQUIRE(esp_mqtt_client_publish(client.get(), "t", nullptr, 4, 0, 0) == -1);
+                REQUIRE(esp_mqtt_client_publish(client.get(), "", "x", 1, 1, 0) == -1);
+                REQUIRE(esp_mqtt_client_enqueue(client.get(), "", "x", 1, 1, 0, true) == -1);
+                REQUIRE(esp_mqtt_client_enqueue(client.get(), "t", nullptr, 4, 1, 0, true) == -1);
+                esp_mqtt_topic_t topic = {.filter = "t", .qos = 0};
+                REQUIRE(esp_mqtt_client_subscribe_multiple(client.get(), nullptr, 1) == -1);
+                REQUIRE(esp_mqtt_client_subscribe_multiple(client.get(), &topic, 0) == -1);
+            }
         }
+#ifdef CONFIG_MQTT_PROTOCOL_5
+        SECTION("enqueue includes MQTT 5 publish properties in the wire size") {
+            xQueueCreateMutex_IgnoreAndReturn(reinterpret_cast<QueueHandle_t>(&mtx));
+            config.session.protocol_ver = MQTT_PROTOCOL_V_5;
+            auto mqtt5_client = unique_mqtt_client{esp_mqtt_client_init(&config)};
+            REQUIRE(mqtt5_client != nullptr);
+            REQUIRE(esp_mqtt_client_enqueue(mqtt5_client.get(), "t", "x",
+                                            0, 1, 0, true) > 0);
+            int size_without = esp_mqtt_client_get_outbox_size(mqtt5_client.get());
+            esp_mqtt5_publish_property_config_t property = {};
+            property.content_type = "text/plain";
+            REQUIRE(esp_mqtt5_client_set_publish_property(mqtt5_client.get(),
+                                                          &property) == ESP_OK);
+            REQUIRE(esp_mqtt_client_enqueue(mqtt5_client.get(), "t", "x",
+                                            0, 1, 0, true) > 0);
+            REQUIRE(esp_mqtt_client_get_outbox_size(mqtt5_client.get()) > size_without);
+        }
+        SECTION("failed enqueue clears staged MQTT 5 publish properties") {
+            xQueueCreateMutex_IgnoreAndReturn(reinterpret_cast<QueueHandle_t>(&mtx));
+            config.session.protocol_ver = MQTT_PROTOCOL_V_5;
+            auto mqtt5_client = unique_mqtt_client{esp_mqtt_client_init(&config)};
+            REQUIRE(mqtt5_client != nullptr);
+            REQUIRE(esp_mqtt_client_enqueue(mqtt5_client.get(), "t", "x",
+                                            0, 1, 0, true) > 0);
+            int size_without = esp_mqtt_client_get_outbox_size(mqtt5_client.get());
+            esp_mqtt5_publish_property_config_t property = {};
+            property.content_type = "text/plain";
+            REQUIRE(esp_mqtt5_client_set_publish_property(mqtt5_client.get(),
+                                                          &property) == ESP_OK);
+            REQUIRE(esp_mqtt_client_enqueue(mqtt5_client.get(), "", "x",
+                                            1, 1, 0, true) == -1);
+            REQUIRE(esp_mqtt_client_enqueue(mqtt5_client.get(), "t", "x",
+                                            0, 1, 0, true) > 0);
+            REQUIRE(esp_mqtt_client_get_outbox_size(mqtt5_client.get()) ==
+                    2 * size_without);
+        }
+        SECTION("outbox-full rejection clears staged MQTT 5 publish and subscribe properties") {
+            xQueueCreateMutex_IgnoreAndReturn(reinterpret_cast<QueueHandle_t>(&mtx));
+            esp_transport_write_Stub(capture_last_packet_write);
+            config.session.protocol_ver = MQTT_PROTOCOL_V_5;
+            auto mqtt5_client = unique_mqtt_client{esp_mqtt_client_init(&config)};
+            REQUIRE(mqtt5_client != nullptr);
+            test_mqtt_client_set_connected(
+                mqtt5_client.get(), reinterpret_cast<esp_transport_handle_t>(&transport));
+            const size_t pub_size = mqtt5_msg_publish_required_size("t", 1, 1, nullptr, nullptr);
+            config.outbox.limit = pub_size;
+            REQUIRE(esp_mqtt_set_config(mqtt5_client.get(), &config) == ESP_OK);
+            REQUIRE(esp_mqtt_client_enqueue(mqtt5_client.get(), "t", "x",
+                                            0, 1, 0, true) > 0);
+            REQUIRE(esp_mqtt_client_get_outbox_size(mqtt5_client.get()) ==
+                    static_cast<int>(pub_size));
+            esp_mqtt5_publish_property_config_t pub_prop = {};
+            pub_prop.content_type = "text/plain";
+            REQUIRE(esp_mqtt5_client_set_publish_property(mqtt5_client.get(),
+                                                          &pub_prop) == ESP_OK);
+            REQUIRE(esp_mqtt_client_enqueue(mqtt5_client.get(), "t", "x",
+                                            0, 1, 0, true) == -2);
+            esp_mqtt5_subscribe_property_config_t sub_prop = {};
+            sub_prop.subscribe_id = 7;
+            REQUIRE(esp_mqtt5_client_set_subscribe_property(mqtt5_client.get(),
+                                                            &sub_prop) == ESP_OK);
+            REQUIRE(esp_mqtt_client_subscribe_single(mqtt5_client.get(), "t", 1) == -2);
+            config.outbox.limit = 0;
+            REQUIRE(esp_mqtt_set_config(mqtt5_client.get(), &config) == ESP_OK);
+            REQUIRE(esp_mqtt_client_enqueue(mqtt5_client.get(), "t", "x",
+                                            0, 1, 0, true) > 0);
+            REQUIRE(esp_mqtt_client_get_outbox_size(mqtt5_client.get()) ==
+                    static_cast<int>(2 * pub_size));
+            esp_mqtt_topic_t topic = {.filter = "t", .qos = 1};
+            const size_t sub_size_plain = mqtt5_msg_subscribe_required_size(&topic, 1, nullptr);
+            REQUIRE(esp_mqtt_client_subscribe_single(mqtt5_client.get(), "t", 1) > 0);
+            REQUIRE(esp_mqtt_client_get_outbox_size(mqtt5_client.get()) ==
+                    static_cast<int>(2 * pub_size + sub_size_plain));
+        }
+#endif
         SECTION("Client with all allocating configuration set") {
             xQueueCreateMutex_IgnoreAndReturn(
                 reinterpret_cast<QueueHandle_t>(&mtx));

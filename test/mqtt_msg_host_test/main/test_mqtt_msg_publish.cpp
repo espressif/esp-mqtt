@@ -433,3 +433,78 @@ TEST_CASE("mqtt5_msg_publish joins response_topic and resp_info without truncati
     REQUIRE(decoded.has_value());
     REQUIRE(as_string_view(decoded->property.response_topic, decoded->property.response_topic_len) == "response/info");
 }
+
+TEST_CASE("mqtt_msg_publish_required_size fits the encoded packet")
+{
+    static constexpr size_t max_slack = 3;
+    rc::prop("publish fits its required size", []() {
+        const int qos = *rc::gen::inRange(0, 3);
+        const std::string topic = generate_bytes(*rc::gen::inRange(1, 65), 1, 127);
+        const std::string payload = generate_bytes(*rc::gen::inRange(0, 400), 0, 256);
+        const size_t required_size = mqtt_msg_publish_required_size(topic.c_str(), payload.size(), qos);
+        auto message = unique_msg(mqtt_msg_create(required_size));
+        RC_ASSERT(message != nullptr);
+        uint16_t message_id = 1;
+        mqtt_msg_publish(message.get(), topic.c_str(), payload.data(), static_cast<int>(payload.size()), qos, 0,
+                         message_id);
+        RC_ASSERT(message->length > 0);
+        RC_ASSERT(message->fragmented_msg_total_length == 0u);
+        RC_ASSERT(required_size - message->length <= max_slack);
+    });
+    REQUIRE(mqtt_msg_publish_required_size(nullptr, 0, 0) == 0);
+    REQUIRE(mqtt_msg_publish_required_size("", 0, 0) == 0);
+    REQUIRE(mqtt_msg_publish_required_size("t", SIZE_MAX, 0) == 0);
+}
+
+TEST_CASE("mqtt5_msg_publish_required_size fits the encoded packet")
+{
+    constexpr size_t max_slack = 6;
+    const std::string long_value(200, 'v');
+    user_properties user_property;
+    REQUIRE(mqtt5_msg_set_user_property(user_property.out(), "key", 3, long_value.c_str(), long_value.size()) == ESP_OK);
+    REQUIRE(mqtt5_msg_set_user_property(user_property.out(), "k2", 2, "v2", 2) == ESP_OK);
+    SECTION("publish with every property and response info") {
+        char correlation[] = {1, 2, 3, 4};
+        esp_mqtt5_publish_property_config_t property = {};
+        property.payload_format_indicator = true;
+        property.message_expiry_interval = 60;
+        property.topic_alias = 3;
+        property.response_topic = "response";
+        property.correlation_data = correlation;
+        property.correlation_data_len = sizeof(correlation);
+        property.content_type = "text/plain";
+        property.user_property = user_property.handle;
+        const std::string payload(300, 'p');
+
+        for (const char *resp_info : {
+                    static_cast<const char *>(nullptr), "info"
+                }) {
+            for (int qos = 0; qos < 3; ++qos) {
+                CAPTURE(resp_info, qos);
+                const size_t required_size = mqtt5_msg_publish_required_size("topic", payload.size(), qos, &property, resp_info);
+                auto message = unique_msg(mqtt_msg_create(required_size));
+                REQUIRE(message != nullptr);
+                uint16_t message_id = 1;
+                mqtt5_msg_publish(message.get(), "topic", payload.data(), static_cast<int>(payload.size()), qos, 0,
+                                  message_id, &property, resp_info);
+                REQUIRE(message->length > 0);
+                REQUIRE(message->fragmented_msg_total_length == 0u);
+                REQUIRE(required_size - message->length <= max_slack);
+            }
+        }
+    }
+    SECTION("publish without properties") {
+        const size_t required_size = mqtt5_msg_publish_required_size("topic", 1, 1, nullptr, nullptr);
+        auto message = unique_msg(mqtt_msg_create(required_size));
+        REQUIRE(message != nullptr);
+        uint16_t message_id = 1;
+        mqtt5_msg_publish(message.get(), "topic", "x", 1, 1, 0, message_id, nullptr, nullptr);
+        REQUIRE(message->length > 0);
+        REQUIRE(required_size - message->length <= max_slack);
+    }
+    REQUIRE(mqtt5_msg_publish_required_size("", 0, 0, nullptr, nullptr) == 0);
+    REQUIRE(mqtt5_msg_publish_required_size(nullptr, 0, 0, nullptr, nullptr) == 0);
+    esp_mqtt5_publish_property_config_t alias_only = {};
+    alias_only.topic_alias = 1;
+    REQUIRE(mqtt5_msg_publish_required_size("", 0, 0, &alias_only, nullptr) > 0);
+}
