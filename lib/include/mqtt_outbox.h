@@ -37,6 +37,9 @@ outbox_handle_t outbox_init(void);
  *
  * On success the outbox takes ownership of @c message and releases it when the item is deleted.
  * On failure the ownership stays with the caller.
+ * Insertion must keep existing item handles and data pointers valid: the client may be
+ * transmitting a stored message while another task enqueues. The client serializes all
+ * outbox calls.
  *
  * @return handle of the enqueued item, NULL on failure
  */

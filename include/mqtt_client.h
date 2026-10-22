@@ -603,6 +603,12 @@ int esp_mqtt_client_publish(esp_mqtt_client_handle_t client, const char *topic,
  * (in contrast to the esp_mqtt_client_publish() which sends the publish message
  * immediately in the user task's context). Thus, it could be used as a non
  * blocking version of esp_mqtt_client_publish().
+ * - It performs no network I/O and does not wait for the client API lock, so it
+ *   is not delayed by the MQTT task's network operations or event handlers.
+ *   It briefly takes internal outbox and MQTT v5 property locks, and allocates
+ *   and copies the message.
+ * - It must not run concurrently with esp_mqtt_client_destroy() or with a
+ *   protocol version change through esp_mqtt_set_config().
  * - When MQTT v5 inflight quota is exceeded, queued QoS 1/2 messages are held
  *   in the outbox. QoS 0 messages enqueued with store=true are not affected.
  *

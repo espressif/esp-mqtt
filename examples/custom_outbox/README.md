@@ -26,6 +26,12 @@ For the sake of this example the customized outbox implements the same functiona
 
 The implementation uses [C++ Polymorphic memory resources]() to control memory allocations and limit the usage of the memory. 
 
+ESP-MQTT serializes all calls into the outbox, so an implementation does not need its own locking.
+`outbox_enqueue()` must keep existing item handles and data pointers valid, because the MQTT task may be
+transmitting a stored message while another task enqueues. Appending to a `std::deque` or a linked list
+satisfies this; a `std::vector` that reallocates does not. Keep outbox functions short and do not call
+client APIs from them.
+
 ## How to use example
 
 ### Hardware Required

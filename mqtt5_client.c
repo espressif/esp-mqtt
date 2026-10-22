@@ -144,6 +144,7 @@ esp_err_t esp_mqtt5_parse_connack(esp_mqtt5_client_handle_t client, int *connect
     size_t len = client->mqtt_state.inbound_message.read_len;
     client->mqtt_state.inbound_message.read_len = 0;
     uint8_t ack_flag = 0;
+    MQTT5_STATE_LOCK(client);
     client->mqtt5_config->server_resp_property_info.receive_maximum = MQTT5_DEFAULT_RECEIVE_MAXIMUM;
     free(client->mqtt5_config->server_resp_property_info.response_info);
     client->mqtt5_config->server_resp_property_info.response_info = NULL;
@@ -151,6 +152,7 @@ esp_err_t esp_mqtt5_parse_connack(esp_mqtt5_client_handle_t client, int *connect
     if (mqtt5_msg_parse_connack_property(client->mqtt_state.inbound_message.data, len, &client->mqtt_state.
                                          connection.information, &client->mqtt5_config->connect_property_info, &client->mqtt5_config->server_resp_property_info,
                                          connect_rsp_code, &ack_flag, &client->event.property->user_property) != ESP_OK) {
+        MQTT5_STATE_UNLOCK(client);
         ESP_LOGE(TAG, "Failed to parse CONNACK packet");
         return ESP_FAIL;
     }
@@ -170,9 +172,11 @@ esp_err_t esp_mqtt5_parse_connack(esp_mqtt5_client_handle_t client, int *connect
         dst->shared_subscribe_available = src->shared_subscribe_available;
         dst->response_info = src->response_info;
         dst->response_info_len = src->response_info ? strlen(src->response_info) : 0;
+        MQTT5_STATE_UNLOCK(client);
         return ESP_OK;
     }
 
+    MQTT5_STATE_UNLOCK(client);
     esp_mqtt5_print_error_code(client, *connect_rsp_code);
     return ESP_FAIL;
 }
@@ -539,25 +543,24 @@ esp_err_t esp_mqtt5_client_set_publish_property(esp_mqtt5_client_handle_t client
         return ESP_ERR_INVALID_ARG;
     }
 
-    MQTT_API_LOCK(client);
-
     /* Check protocol version */
     if (client->mqtt_state.connection.information.protocol_ver != MQTT_PROTOCOL_V_5) {
         ESP_LOGE(TAG, "MQTT protocol version is not v5");
-        MQTT_API_UNLOCK(client);
         return ESP_FAIL;
     }
+
+    MQTT5_STATE_LOCK(client);
 
     /* Check topic alias less than server maximum topic alias */
     if (property->topic_alias > client->mqtt5_config->server_resp_property_info.topic_alias_maximum) {
         ESP_LOGE(TAG, "Topic alias %d is bigger than server support %d", property->topic_alias,
                  client->mqtt5_config->server_resp_property_info.topic_alias_maximum);
-        MQTT_API_UNLOCK(client);
+        MQTT5_STATE_UNLOCK(client);
         return ESP_FAIL;
     }
 
     esp_err_t ret = esp_mqtt5_staged_property_set(&client->mqtt5_config->publish_property, property);
-    MQTT_API_UNLOCK(client);
+    MQTT5_STATE_UNLOCK(client);
     return ret;
 }
 
