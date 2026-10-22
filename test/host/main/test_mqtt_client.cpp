@@ -8,6 +8,8 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
 #include <cstddef>
+#include <cstdint>
+#include <cstring>
 #include <exception>
 #include <memory>
 #include <net/if.h>
@@ -15,8 +17,10 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <vector>
 
 #include "mqtt_client.h"
+#include "mqtt5_client.h"
 #include "test_log_intercept.hpp"
 #include "test_log_matchers.hpp"
 extern "C" {
@@ -34,7 +38,13 @@ extern "C" {
 #include "Mockidf_additions.h"
 #endif
 #include "Mockesp_timer.h"
+#include "mqtt_msg.h"
+#ifdef CONFIG_MQTT_PROTOCOL_5
+#include "mqtt5_msg.h"
+#endif
     void test_mqtt_client_enter_reconnect_wait(esp_mqtt_client_handle_t client);
+    void test_mqtt_client_set_connected(esp_mqtt_client_handle_t client, esp_transport_handle_t transport);
+    void test_mqtt_client_set_last_message_id(esp_mqtt_client_handle_t client, uint16_t id);
     /*
      * The following functions are not directly called but the generation of them
      * from cmock is broken, so we need to define them here.
@@ -110,6 +120,29 @@ struct stop_wake_trace_t {
 };
 
 static stop_wake_trace_t stop_wake_trace;
+static std::vector<uint8_t> last_written_packet;
+
+static int capture_last_packet_write(esp_transport_handle_t, const char *buffer,
+                                     int len, int, int)
+{
+    last_written_packet.assign(reinterpret_cast<const uint8_t *>(buffer),
+                               reinterpret_cast<const uint8_t *>(buffer) + len);
+    return len;
+}
+
+static uint16_t wire_packet_id(std::vector<uint8_t> &packet, bool is_mqtt5)
+{
+#ifdef CONFIG_MQTT_PROTOCOL_5
+
+    if (is_mqtt5) {
+        return mqtt5_get_id(packet.data(), packet.size());
+    }
+
+#else
+    (void)is_mqtt5;
+#endif
+    return mqtt_get_id(packet.data(), packet.size());
+}
 
 static EventBits_t track_event_group_set_bits(EventGroupHandle_t event_group,
                                               EventBits_t bits, int)
@@ -420,6 +453,151 @@ SCENARIO("MQTT Client Operation")
                     REQUIRE(esp_mqtt_client_get_state(client.get()) ==
                             MQTT_CLIENT_STATE_NOT_STARTED);
                 }
+            }
+            SECTION("client packet IDs remain sequential") {
+                xQueueCreateMutex_IgnoreAndReturn(
+                    reinterpret_cast<QueueHandle_t>(&mtx));
+                esp_transport_write_Stub(capture_last_packet_write);
+                test_mqtt_client_set_connected(
+                    client.get(), reinterpret_cast<esp_transport_handle_t>(&transport));
+                int first = esp_mqtt_client_enqueue(client.get(), "t", "one",
+                                                    0, 1, 0, true);
+                int second = esp_mqtt_client_publish(client.get(), "t", "two",
+                                                     0, 2, 0);
+                REQUIRE(first > 0);
+                REQUIRE(second > 0);
+#if CONFIG_MQTT_MSG_ID_INCREMENTAL
+                REQUIRE(first == 1);
+                REQUIRE(second == 2);
+                REQUIRE(wire_packet_id(last_written_packet, false) == 2);
+                REQUIRE(esp_mqtt_client_subscribe_single(client.get(), "t", 1) == 3);
+                REQUIRE(wire_packet_id(last_written_packet, false) == 3);
+                REQUIRE(esp_mqtt_client_unsubscribe(client.get(), "t") == 4);
+                REQUIRE(wire_packet_id(last_written_packet, false) == 4);
+                REQUIRE(esp_mqtt_client_enqueue(client.get(), "t", "qos0",
+                                                0, 0, 0, true) == 0);
+                REQUIRE(esp_mqtt_client_publish(client.get(), "t", "qos0",
+                                                0, 0, 0) == 0);
+                REQUIRE(esp_mqtt_client_enqueue(client.get(), "t", "five",
+                                                0, 1, 0, true) == 5);
+                esp_mqtt_client_config_t reconfig = config;
+                reconfig.buffer.size = 512;
+                REQUIRE(esp_mqtt_set_config(client.get(), &reconfig) == ESP_OK);
+                REQUIRE(esp_mqtt_client_publish(client.get(), "t", "six",
+                                                0, 1, 0) == 6);
+                REQUIRE(wire_packet_id(last_written_packet, false) == 6);
+                auto other_client = unique_mqtt_client{esp_mqtt_client_init(&config)};
+                REQUIRE(other_client != nullptr);
+                REQUIRE(esp_mqtt_client_enqueue(other_client.get(), "t", "other",
+                                                0, 1, 0, true) == 1);
+                REQUIRE(esp_mqtt_client_enqueue(client.get(), "t", "seven",
+                                                0, 1, 0, true) == 7);
+                test_mqtt_client_set_last_message_id(client.get(), 0xFFFEU);
+                REQUIRE(esp_mqtt_client_publish(client.get(), "t", "max",
+                                                0, 1, 0) == 0xFFFF);
+                REQUIRE(wire_packet_id(last_written_packet, false) == 0xFFFFU);
+                REQUIRE(esp_mqtt_client_publish(client.get(), "t", "wrapped",
+                                                0, 1, 0) == 1);
+                REQUIRE(wire_packet_id(last_written_packet, false) == 1U);
+                REQUIRE(esp_mqtt_client_subscribe_single(client.get(), "t", 1) == 2);
+                REQUIRE(wire_packet_id(last_written_packet, false) == 2U);
+                REQUIRE(rc::check("incremental packet IDs follow wrap-skipping state machine across operations and protocols",
+                [&] {
+#ifdef CONFIG_MQTT_PROTOCOL_5
+                    const bool use_mqtt5 = *rc::gen::arbitrary<bool>();
+#else
+                    const bool use_mqtt5 = false;
+#endif
+                    esp_mqtt_client_config_t iter_cfg{};
+                    iter_cfg.broker.address.uri = "mqtt://1.1.1.1";
+
+                    if (use_mqtt5)
+                    {
+                        iter_cfg.session.protocol_ver = MQTT_PROTOCOL_V_5;
+                    }
+
+                    auto iter_client = unique_mqtt_client{esp_mqtt_client_init(&iter_cfg)};
+                    const bool client_is_valid = iter_client != nullptr;
+                    RC_ASSERT(client_is_valid);
+                    test_mqtt_client_set_connected(
+                        iter_client.get(), reinterpret_cast<esp_transport_handle_t>(&transport));
+
+                    uint16_t expected_last = static_cast<uint16_t>(*rc::gen::oneOf(
+                                                                       rc::gen::just(0U),
+                                                                       rc::gen::inRange(0xFFFDU, 0x10000U),
+                                                                       rc::gen::inRange(0U, 0x10000U)));
+                    test_mqtt_client_set_last_message_id(iter_client.get(), expected_last);
+                    const auto advance_expected = [&expected_last]() -> uint16_t {
+                        expected_last = (expected_last == 0xFFFFU)
+                        ? uint16_t{1}
+: static_cast<uint16_t>(expected_last + 1U);
+                        return expected_last;
+                    };
+
+                    const int steps = *rc::gen::inRange(4, 20);
+
+                    for (int step = 0; step < steps; ++step)
+                    {
+                        const int op = *rc::gen::inRange(0, 7);
+
+                        switch (op) {
+                        case 0:
+                            RC_ASSERT(esp_mqtt_client_enqueue(iter_client.get(), "t", "x",
+                                                              1, 0, 0, true) == 0);
+                            break;
+
+                        case 1:
+                            RC_ASSERT(esp_mqtt_client_publish(iter_client.get(), "t", "x",
+                                                              1, 0, 0) == 0);
+                            break;
+
+                        case 2: {
+                            const int qos = *rc::gen::inRange(1, 3);
+                            const uint16_t exp = advance_expected();
+                            RC_ASSERT(esp_mqtt_client_enqueue(iter_client.get(), "t", "x",
+                                                              1, qos, 0, true) == static_cast<int>(exp));
+                            break;
+                        }
+
+                        case 3: {
+                            const int qos = *rc::gen::inRange(1, 3);
+                            const uint16_t exp = advance_expected();
+                            last_written_packet.clear();
+                            RC_ASSERT(esp_mqtt_client_publish(iter_client.get(), "t", "x",
+                                                              1, qos, 0) == static_cast<int>(exp));
+                            RC_ASSERT(wire_packet_id(last_written_packet, use_mqtt5) == exp);
+                            break;
+                        }
+
+                        case 4: {
+                            const int qos = *rc::gen::inRange(0, 3);
+                            const uint16_t exp = advance_expected();
+                            last_written_packet.clear();
+                            RC_ASSERT(esp_mqtt_client_subscribe_single(iter_client.get(), "t",
+                                                                       qos) == static_cast<int>(exp));
+                            RC_ASSERT(wire_packet_id(last_written_packet, use_mqtt5) == exp);
+                            break;
+                        }
+
+                        case 5: {
+                            const uint16_t exp = advance_expected();
+                            last_written_packet.clear();
+                            RC_ASSERT(esp_mqtt_client_unsubscribe(iter_client.get(),
+                                                                  "t") == static_cast<int>(exp));
+                            RC_ASSERT(wire_packet_id(last_written_packet, use_mqtt5) == exp);
+                            break;
+                        }
+
+                        default: {
+                            esp_mqtt_client_config_t next_cfg = iter_cfg;
+                            next_cfg.buffer.size = *rc::gen::inRange(256, 769);
+                            RC_ASSERT(esp_mqtt_set_config(iter_client.get(), &next_cfg) == ESP_OK);
+                            break;
+                        }
+                        }
+                    }
+                }));
+#endif
             }
         }
         SECTION("Client with all allocating configuration set") {

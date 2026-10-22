@@ -203,17 +203,7 @@ static int append_joined_string(mqtt_message_t *message, uint8_t property_type, 
 
 static uint16_t append_message_id(mqtt_message_t *message, uint16_t message_id)
 {
-    // If message_id is zero then we should assign one, otherwise
-    // we'll use the one supplied by the caller
-    while (message_id == 0) {
-#if MQTT_MSG_ID_INCREMENTAL
-        message_id = ++message->last_message_id;
-#else
-        message_id = platform_random(65535);
-#endif
-    }
-
-    if (message->length + 2 > message->buffer_length) {
+    if (message_id == 0 || message->length + 2 > message->buffer_length) {
         return 0;
     }
 
@@ -1288,7 +1278,7 @@ esp_err_t mqtt5_msg_parse_connack_property(uint8_t *buffer, size_t buffer_len, m
 }
 
 mqtt_message_t *mqtt5_msg_publish(mqtt_message_t *message, const char *topic, const char *data, int data_length,
-                                  int qos, int retain, uint16_t *message_id, const esp_mqtt5_publish_property_config_t *property, const char *resp_info)
+                                  int qos, int retain, uint16_t message_id, const esp_mqtt5_publish_property_config_t *property, const char *resp_info)
 {
     init_message(message);
 
@@ -1305,11 +1295,9 @@ mqtt_message_t *mqtt5_msg_publish(mqtt_message_t *message, const char *topic, co
     }
 
     if (qos > 0) {
-        if ((*message_id = append_message_id(message, 0)) == 0) {
+        if (append_message_id(message, message_id) == 0) {
             return fail_message(message);
         }
-    } else {
-        *message_id = 0;
     }
 
     int properties_offset = message->length;
@@ -1464,11 +1452,11 @@ int mqtt5_msg_get_reason_code(uint8_t *buffer, size_t length)
 }
 
 mqtt_message_t *mqtt5_msg_subscribe(mqtt_message_t *message, const esp_mqtt_topic_t *topic_list, int size,
-                                    uint16_t *message_id, const esp_mqtt5_subscribe_property_config_t *property)
+                                    uint16_t message_id, const esp_mqtt5_subscribe_property_config_t *property)
 {
     init_message(message);
 
-    if ((*message_id = append_message_id(message, 0)) == 0) {
+    if (append_message_id(message, message_id) == 0) {
         return fail_message(message);
     }
 
@@ -1574,7 +1562,7 @@ mqtt_message_t *mqtt5_msg_disconnect(mqtt_message_t *message,
     return fini_message(message, MQTT_MSG_TYPE_DISCONNECT, 0, 0, 0);
 }
 
-mqtt_message_t *mqtt5_msg_unsubscribe(mqtt_message_t *message, const char *topic, uint16_t *message_id,
+mqtt_message_t *mqtt5_msg_unsubscribe(mqtt_message_t *message, const char *topic, uint16_t message_id,
                                       const esp_mqtt5_unsubscribe_property_config_t *property)
 {
     init_message(message);
@@ -1583,7 +1571,7 @@ mqtt_message_t *mqtt5_msg_unsubscribe(mqtt_message_t *message, const char *topic
         return fail_message(message);
     }
 
-    if ((*message_id = append_message_id(message, 0)) == 0) {
+    if (append_message_id(message, message_id) == 0) {
         return fail_message(message);
     }
 

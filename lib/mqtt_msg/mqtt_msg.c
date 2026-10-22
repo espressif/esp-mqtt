@@ -9,7 +9,6 @@
 #include "mqtt_msg.h"
 #include "esp_log.h"
 #include "mqtt_config.h"
-#include "platform.h"
 
 #define MQTT_MAX_FIXED_HEADER_SIZE 5
 #define MQTT_3_1_VARIABLE_HEADER_SIZE 12
@@ -38,17 +37,7 @@ static int append_string(mqtt_message_t *message, const char *string, int len)
 
 static uint16_t append_message_id(mqtt_message_t *message, uint16_t message_id)
 {
-    // If message_id is zero then we should assign one, otherwise
-    // we'll use the one supplied by the caller
-    while (message_id == 0) {
-#if MQTT_MSG_ID_INCREMENTAL
-        message_id = ++message->last_message_id;
-#else
-        message_id = platform_random(65535);
-#endif
-    }
-
-    if (message->length + 2 > message->buffer_length) {
+    if (message_id == 0 || message->length + 2 > message->buffer_length) {
         return 0;
     }
 
@@ -435,7 +424,7 @@ mqtt_message_t *mqtt_msg_connect(mqtt_message_t *message, mqtt_connect_info_t *i
 }
 
 mqtt_message_t *mqtt_msg_publish(mqtt_message_t *message, const char *topic, const char *data, int data_length,
-                                 int qos, int retain, uint16_t *message_id)
+                                 int qos, int retain, uint16_t message_id)
 {
     set_message_header_size(message);
 
@@ -452,11 +441,9 @@ mqtt_message_t *mqtt_msg_publish(mqtt_message_t *message, const char *topic, con
     }
 
     if (qos > 0) {
-        if ((*message_id = append_message_id(message, 0)) == 0) {
+        if (append_message_id(message, message_id) == 0) {
             return fail_message(message);
         }
-    } else {
-        *message_id = 0;
     }
 
     if (data != NULL) {
@@ -523,11 +510,11 @@ mqtt_message_t *mqtt_msg_pubcomp(mqtt_message_t *message, uint16_t message_id)
 }
 
 mqtt_message_t *mqtt_msg_subscribe(mqtt_message_t *message, const esp_mqtt_topic_t topic_list[], int size,
-                                   uint16_t *message_id)
+                                   uint16_t message_id)
 {
     set_message_header_size(message);
 
-    if ((*message_id = append_message_id(message, 0)) == 0) {
+    if (append_message_id(message, message_id) == 0) {
         return fail_message(message);
     }
 
@@ -551,7 +538,7 @@ mqtt_message_t *mqtt_msg_subscribe(mqtt_message_t *message, const esp_mqtt_topic
     return fini_message(message, MQTT_MSG_TYPE_SUBSCRIBE, 0, 1, 0);
 }
 
-mqtt_message_t *mqtt_msg_unsubscribe(mqtt_message_t *message, const char *topic, uint16_t *message_id)
+mqtt_message_t *mqtt_msg_unsubscribe(mqtt_message_t *message, const char *topic, uint16_t message_id)
 {
     set_message_header_size(message);
 
@@ -559,7 +546,7 @@ mqtt_message_t *mqtt_msg_unsubscribe(mqtt_message_t *message, const char *topic,
         return fail_message(message);
     }
 
-    if ((*message_id = append_message_id(message, 0)) == 0) {
+    if (append_message_id(message, message_id) == 0) {
         return fail_message(message);
     }
 

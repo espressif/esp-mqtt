@@ -1,5 +1,4 @@
 idf_component_register(SRCS "test_main.cpp"
-                            "test_mqtt_msg_platform.cpp"
                             "test_mqtt_msg_header.cpp"
                             "test_mqtt_msg_ping.cpp"
                             "test_mqtt_msg_connack.cpp"
