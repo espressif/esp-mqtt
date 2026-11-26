@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2021-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2021-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Unlicense OR CC0-1.0
  *
@@ -10,6 +10,7 @@
  * CONDITIONS OF ANY KIND, either express or implied.
  */
 
+#include <stdio.h>
 #include <sys/time.h>
 #include "unity_fixture.h"
 #include "unity_fixture_extras.h"
@@ -18,10 +19,22 @@
 #include "mqtt_client.h"
 #include "esp_ota_ops.h"
 #include "test_mqtt_client_broker.h"
-#include "test_mqtt_connection.h"
+#include "test_mqtt_local_broker.h"
 #include "esp_partition.h"
 
 TEST_GROUP(mqtt);
+
+static void setup_local_broker_test(void)
+{
+    test_case_uses_tcpip();
+    /* Prime newlib's global stderr state before recording baseline free heap,
+     * since mosquitto logs to stderr from its worker task. */
+    fprintf(stderr, "%s", "");
+    fflush(stderr);
+    test_utils_record_free_mem();
+    TEST_ESP_OK(test_utils_set_leak_level(0, ESP_LEAK_TYPE_CRITICAL, ESP_COMP_LEAK_GENERAL));
+    test_mqtt_local_broker_start();
+}
 
 TEST_SETUP(mqtt)
 {
@@ -31,6 +44,7 @@ TEST_SETUP(mqtt)
 
 TEST_TEAR_DOWN(mqtt)
 {
+    test_mqtt_local_broker_stop();
     test_utils_finish_and_evaluate_leaks(test_utils_get_leak_level(ESP_LEAK_TYPE_WARNING, ESP_COMP_LEAK_ALL),
                                          test_utils_get_leak_level(ESP_LEAK_TYPE_CRITICAL, ESP_COMP_LEAK_ALL));
 }
@@ -90,30 +104,21 @@ TEST(mqtt, enqueue_and_destroy_outbox)
     esp_mqtt_client_destroy(client);
 }
 
-#if SOC_EMAC_SUPPORTED
-/**
- * This test cases uses ethernet kit, so build and use it only if EMACS supported
- */
 TEST(mqtt, broker_tests)
 {
-    test_case_uses_tcpip();
-    connect_test_fixture_setup();
+    setup_local_broker_test();
     RUN_MQTT_BROKER_TEST(mqtt_connect_disconnect);
     RUN_MQTT_BROKER_TEST(mqtt_subscribe_publish);
     RUN_MQTT_BROKER_TEST(mqtt_lwt_clean_disconnect);
     RUN_MQTT_BROKER_TEST(mqtt_subscribe_payload);
-    connect_test_fixture_teardown();
 }
-#endif // SOC_EMAC_SUPPORTED
 
 TEST_GROUP_RUNNER(mqtt)
 {
     RUN_TEST_CASE(mqtt, init_with_invalid_url);
     RUN_TEST_CASE(mqtt, init_and_deinit);
     RUN_TEST_CASE(mqtt, enqueue_and_destroy_outbox);
-#if SOC_EMAC_SUPPORTED
     RUN_TEST_CASE(mqtt, broker_tests);
-#endif // SOC_EMAC_SUPPORTED
 }
 
 void app_main(void)
