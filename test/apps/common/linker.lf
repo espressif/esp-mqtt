@@ -1,0 +1,26 @@
+# SPDX-FileCopyrightText: 2026 Espressif Systems (Shanghai) CO LTD
+# SPDX-License-Identifier: Apache-2.0
+
+[mapping:esp_mqtt_leak_guard_main]
+archive: libmqtt.a
+entries:
+    * (default);
+        text -> flash_text SURROUND(esp_mqtt_main_text)
+
+[mapping:esp_mqtt_leak_guard_msg]
+archive: libmqtt_msg_lib.a
+entries:
+    * (default);
+        text -> flash_text SURROUND(esp_mqtt_msg_text)
+
+[mapping:esp_mqtt_leak_guard_outbox]
+archive: libmqtt_outbox_lib.a
+entries:
+    * (default);
+        text -> flash_text SURROUND(esp_mqtt_outbox_text)
+
+[mapping:esp_mqtt_leak_guard_utils]
+archive: libmqtt_utils_lib.a
+entries:
+    * (default);
+        text -> flash_text SURROUND(esp_mqtt_utils_text)
