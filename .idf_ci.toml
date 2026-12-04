@@ -13,6 +13,7 @@ build_job_filepatterns = [
     "**/build*/flasher_args.json",
     "**/build*/**/*.gcno",
     "**/build.log",
+    "app_info_*.txt",
 ]
 
 test_job_filepatterns = [
@@ -58,19 +59,31 @@ job_template_jinja = """
     rm -rf mqtt
     git worktree add --force mqtt HEAD || (echo "Worktree failed; using local clone" && git clone --local --no-hardlinks . mqtt)
     git worktree list || true
+    for f in test_related_apps*.txt non_test_related_apps*.txt; do
+      if [ -f "$f" ]; then
+        sed "s|${ORIG_DIR}/|${ORIG_DIR}/mqtt/|g" "$f" > "mqtt/$f"
+      fi
+    done
     cd mqtt
     echo "Build dir: $(pwd)"
-    idf-ci build run --parallel-count ${CI_NODE_TOTAL:-1} --parallel-index ${CI_NODE_INDEX:-1}
+    build_rc=0
+    idf-ci build run --parallel-count ${CI_NODE_TOTAL:-1} --parallel-index ${CI_NODE_INDEX:-1} || build_rc=$?
     cd "${ORIG_DIR}"
-    echo "Moving build* dirs back to repo root..."
-    find mqtt -type d -name 'build_esp32_*' -print0 | while IFS= read -r -d '' d; do \
-      rel="${d#mqtt/}"; \
-      dest="${rel}"; \
-      mkdir -p "$(dirname "${dest}")"; \
-      rm -rf "${dest}"; \
-      mv "$d" "${dest}"; \
+    echo "Moving build* dirs and app_info files back to repo root..."
+    find mqtt -type d -name 'build_*' -prune -print0 | while IFS= read -r -d '' d; do
+      rel="${d#mqtt/}"
+      dest="${rel}"
+      mkdir -p "$(dirname "${dest}")"
+      rm -rf "${dest}"
+      mv "$d" "${dest}"
+    done
+    for f in mqtt/app_info_*.txt; do
+      if [ -f "$f" ]; then
+        sed "s|${ORIG_DIR}/mqtt/|${ORIG_DIR}/|g" "$f" > "$(basename "$f")"
+      fi
     done
     git worktree remove -f mqtt || rm -rf mqtt
+    exit "${build_rc}"
 """
 
 [gitlab.test_pipeline]
@@ -95,7 +108,8 @@ default:
       fi
 """
 extra_jobs_jinja = """
-{% if settings.gitlab.test_pipeline.job_name_suffix == ":idf-latest" %}
+{% set job_names = jobs | map(attribute="name") | list %}
+{% if settings.gitlab.test_pipeline.job_name_suffix == ":idf-latest" and "esp32 - eth_ip101" in job_names %}
 mqtt_conformance_coverage_report{{ settings.gitlab.test_pipeline.job_name_suffix }}:
   stage: "{{ settings.gitlab.test_pipeline.job_stage }}"
   image: "{{ settings.gitlab.build_pipeline.job_image }}"

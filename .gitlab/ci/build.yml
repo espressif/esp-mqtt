@@ -32,6 +32,8 @@ include:
         - when: on_success
 
 generate_build_child_pipeline:idf-latest:
+    variables:
+        MQTT_CONFORMANCE_ENABLED: "1"
     needs:
         - job: pipeline_variables:idf-latest
         - job: baseline_manifest_sha:idf-latest
@@ -39,6 +41,8 @@ generate_build_child_pipeline:idf-latest:
         - job: changed-files
 
 generate_build_child_pipeline:idf-v6.1:
+    variables:
+        MQTT_CONFORMANCE_ENABLED: "0"
     needs:
         - job: pipeline_variables:idf-v6.1
         - job: baseline_manifest_sha:idf-v6.1
@@ -46,6 +50,8 @@ generate_build_child_pipeline:idf-v6.1:
         - job: changed-files
 
 generate_build_child_pipeline:idf-v6.0:
+    variables:
+        MQTT_CONFORMANCE_ENABLED: "0"
     needs:
         - job: pipeline_variables:idf-v6.0
         - job: baseline_manifest_sha:idf-v6.0
@@ -53,6 +59,8 @@ generate_build_child_pipeline:idf-v6.0:
         - job: changed-files
 
 generate_build_child_pipeline:idf-v5.5:
+    variables:
+        MQTT_CONFORMANCE_ENABLED: "0"
     needs:
         - job: pipeline_variables:idf-v5.5
         - job: baseline_manifest_sha:idf-v5.5
@@ -60,6 +68,8 @@ generate_build_child_pipeline:idf-v5.5:
         - job: changed-files
 
 generate_build_child_pipeline:idf-v5.4:
+    variables:
+        MQTT_CONFORMANCE_ENABLED: "0"
     needs:
         - job: pipeline_variables:idf-v5.4
         - job: baseline_manifest_sha:idf-v5.4
