@@ -74,21 +74,20 @@ TEST_CASE("mqtt3 subscribe preserves topic filters, QoS values, and packet id")
     const auto buffer_size = mqtt_fixed_header_size + 2 + subscriptions_wire_length;
     auto message = unique_msg(mqtt_msg_create(buffer_size));
     REQUIRE(message != nullptr);
-    auto message_id = uint16_t{0};
-    auto *encoded = mqtt_msg_subscribe(message.get(), topics.data(), topics.size(), &message_id);
+    constexpr auto message_id = uint16_t{42};
+    auto *encoded = mqtt_msg_subscribe(message.get(), topics.data(), topics.size(), message_id);
     REQUIRE(encoded->length > 0);
-    REQUIRE(message_id != 0);
     REQUIRE(mqtt_get_type(encoded->data) == MQTT_MSG_TYPE_SUBSCRIBE);
     REQUIRE(mqtt_has_valid_msg_hdr(encoded->data, encoded->length) == 1);
     REQUIRE(mqtt_get_id(encoded->data, encoded->length) == message_id);
     auto fixed_header_size = 0;
     mqtt_get_total_length(encoded->data, encoded->length, &fixed_header_size);
     assert_encoded_subscriptions(encoded, static_cast<size_t>(fixed_header_size) + 2);
+    REQUIRE(mqtt_msg_subscribe(message.get(), topics.data(), topics.size(), 0)->length == 0);
     auto short_message = unique_msg(mqtt_msg_create(buffer_size - 1));
     REQUIRE(short_message != nullptr);
-    auto short_message_id = uint16_t{0};
     REQUIRE(mqtt_msg_subscribe(
-                short_message.get(), topics.data(), topics.size(), &short_message_id)->length == 0);
+                short_message.get(), topics.data(), topics.size(), message_id)->length == 0);
 }
 
 TEST_CASE("mqtt5 subscribe preserves topic filters, QoS values, and packet id")
@@ -97,11 +96,10 @@ TEST_CASE("mqtt5 subscribe preserves topic filters, QoS values, and packet id")
     const auto buffer_size = mqtt_fixed_header_size + 2 + 1 + subscriptions_wire_length;
     auto message = unique_msg(mqtt_msg_create(buffer_size));
     REQUIRE(message != nullptr);
-    auto message_id = uint16_t{0};
+    constexpr auto message_id = uint16_t{42};
     auto *encoded = mqtt5_msg_subscribe(
-                        message.get(), topics.data(), topics.size(), &message_id, nullptr);
+                        message.get(), topics.data(), topics.size(), message_id, nullptr);
     REQUIRE(encoded->length > 0);
-    REQUIRE(message_id != 0);
     REQUIRE(mqtt_get_type(encoded->data) == MQTT_MSG_TYPE_SUBSCRIBE);
     REQUIRE(mqtt_has_valid_msg_hdr(encoded->data, encoded->length) == 1);
     REQUIRE(mqtt5_get_id(encoded->data, encoded->length) == message_id);
@@ -110,11 +108,12 @@ TEST_CASE("mqtt5 subscribe preserves topic filters, QoS values, and packet id")
     auto offset = static_cast<size_t>(fixed_header_size) + 2;
     REQUIRE(encoded->data[offset++] == 0);
     assert_encoded_subscriptions(encoded, offset);
+    REQUIRE(mqtt5_msg_subscribe(
+                message.get(), topics.data(), topics.size(), 0, nullptr)->length == 0);
     auto short_message = unique_msg(mqtt_msg_create(buffer_size - 1));
     REQUIRE(short_message != nullptr);
-    auto short_message_id = uint16_t{0};
     REQUIRE(mqtt5_msg_subscribe(
-                short_message.get(), topics.data(), topics.size(), &short_message_id, nullptr)->length == 0);
+                short_message.get(), topics.data(), topics.size(), message_id, nullptr)->length == 0);
 }
 
 TEST_CASE("mqtt5_msg_subscribe encodes shared subscription topic without truncation")
@@ -125,8 +124,7 @@ TEST_CASE("mqtt5_msg_subscribe encodes shared subscription topic without truncat
     property.share_name = "group";
     auto message = unique_msg(mqtt_msg_create(64));
     REQUIRE(message != nullptr);
-    auto message_id = uint16_t{1};
-    auto *encoded = mqtt5_msg_subscribe(message.get(), &topic, 1, &message_id, &property);
+    auto *encoded = mqtt5_msg_subscribe(message.get(), &topic, 1, 1, &property);
     REQUIRE(encoded->length > 0);
     const auto expected = std::string_view{"\x00\x10$share/group/a/b", 18};
     REQUIRE(as_string_view(encoded->data, encoded->length).find(expected) != std::string_view::npos);

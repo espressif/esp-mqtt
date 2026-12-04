@@ -82,9 +82,8 @@ TEST_CASE("remaining length encoding crosses variable-byte boundaries")
     const auto exact_buffer_size = mqtt_fixed_header_size + remaining_length;
     auto exact = unique_msg(mqtt_msg_create(exact_buffer_size));
     REQUIRE(exact != nullptr);
-    auto message_id = uint16_t{0};
     auto *encoded = mqtt_msg_publish(
-                        exact.get(), "t", payload.data(), static_cast<int>(payload.size()), 0, 0, &message_id);
+                        exact.get(), "t", payload.data(), static_cast<int>(payload.size()), 0, 0, 0);
     REQUIRE(encoded->length > 0);
     auto fixed_header_size = 0;
     REQUIRE(mqtt_get_total_length(encoded->data, encoded->length, &fixed_header_size) ==
@@ -95,7 +94,7 @@ TEST_CASE("remaining length encoding crosses variable-byte boundaries")
     auto one_short = unique_msg(mqtt_msg_create(exact_buffer_size - 1));
     REQUIRE(one_short != nullptr);
     encoded = mqtt_msg_publish(
-                  one_short.get(), "t", payload.data(), static_cast<int>(payload.size()), 0, 0, &message_id);
+                  one_short.get(), "t", payload.data(), static_cast<int>(payload.size()), 0, 0, 0);
     REQUIRE(encoded->length > 0);
     REQUIRE(encoded->fragmented_msg_total_length == exact_buffer_size);
     REQUIRE(mqtt_get_total_length(encoded->data, encoded->length, nullptr) ==

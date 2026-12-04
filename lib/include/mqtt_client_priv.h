@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2022 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2022-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -138,6 +138,7 @@ struct esp_mqtt_client {
     outbox_handle_t outbox;
     EventGroupHandle_t status_bits;
     SemaphoreHandle_t  api_lock;
+    _Atomic uint16_t   last_message_id;
     TaskHandle_t       task_handle;
     atomic_bool        task_running;
 #if MQTT_EVENT_QUEUE_SIZE > 1

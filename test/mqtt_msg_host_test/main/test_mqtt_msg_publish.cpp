@@ -55,8 +55,7 @@ TEST_CASE("mqtt_msg_publish rejects an empty topic")
 {
     auto message = unique_msg(mqtt_msg_create(32));
     REQUIRE(message != nullptr);
-    auto message_id = uint16_t{7};
-    auto *encoded = mqtt_msg_publish(message.get(), "", "payload", 7, 0, 0, &message_id);
+    auto *encoded = mqtt_msg_publish(message.get(), "", "payload", 7, 0, 0, 7);
     REQUIRE(encoded == message.get());
     REQUIRE(encoded->length == 0);
 }
@@ -121,8 +120,8 @@ TEST_CASE("mqtt_msg_publish accepts a null zero-length payload")
     const auto buffer_size = mqtt_fixed_header_size + 2 + 1 + (qos > 0 ? 2 : 0);
     auto message = unique_msg(mqtt_msg_create(buffer_size));
     REQUIRE(message != nullptr);
-    auto message_id = uint16_t{0};
-    auto *encoded = mqtt_msg_publish(message.get(), "t", nullptr, 0, qos, 0, &message_id);
+    const auto message_id = static_cast<uint16_t>(qos > 0 ? 1 : 0);
+    auto *encoded = mqtt_msg_publish(message.get(), "t", nullptr, 0, qos, 0, message_id);
     REQUIRE(encoded == message.get());
     REQUIRE(encoded->length > 0);
     auto payload_length = encoded->length;
@@ -131,12 +130,23 @@ TEST_CASE("mqtt_msg_publish accepts a null zero-length payload")
     REQUIRE(payload_length == 0);
     REQUIRE(mqtt_get_qos(encoded->data) == qos);
 
-    if (qos == 0) {
-        REQUIRE(message_id == 0);
-    } else {
-        REQUIRE(message_id != 0);
+    if (qos > 0) {
         REQUIRE(mqtt_get_id(encoded->data, encoded->length) == message_id);
     }
+}
+
+TEST_CASE("publish builders reject a zero packet id for QoS > 0")
+{
+    const auto qos = GENERATE(1, 2);
+    CAPTURE(qos);
+    auto message = unique_msg(mqtt_msg_create(64));
+    REQUIRE(message != nullptr);
+    auto *encoded = mqtt_msg_publish(message.get(), "t", "x", 1, qos, 0, 0);
+    REQUIRE(encoded == message.get());
+    REQUIRE(encoded->length == 0);
+    encoded = mqtt5_msg_publish(message.get(), "t", "x", 1, qos, 0, 0, nullptr, nullptr);
+    REQUIRE(encoded == message.get());
+    REQUIRE(encoded->length == 0);
 }
 
 TEST_CASE("mqtt_msg_publish round-trips a complete packet")
@@ -150,9 +160,9 @@ TEST_CASE("mqtt_msg_publish round-trips a complete packet")
                                  (qos > 0 ? 2 : 0) + payload.size();
         auto message = unique_msg(mqtt_msg_create(buffer_size));
         RC_ASSERT(message != nullptr);
-        auto message_id = uint16_t{0};
+        const auto message_id = static_cast<uint16_t>(qos > 0 ? *rc::gen::inRange(1, 65536) : 0);
         auto *encoded = mqtt_msg_publish(message.get(), topic.c_str(), payload.data(),
-                                         static_cast<int>(payload.size()), qos, retain, &message_id);
+                                         static_cast<int>(payload.size()), qos, retain, message_id);
         RC_ASSERT(encoded == message.get());
         RC_ASSERT(encoded->length > 0);
         RC_ASSERT(encoded->length <= buffer_size);
@@ -176,10 +186,7 @@ TEST_CASE("mqtt_msg_publish round-trips a complete packet")
         RC_ASSERT(payload_length == payload.size());
         RC_ASSERT(as_string_view(encoded_payload, payload_length) == payload);
 
-        if (qos == 0) {
-            RC_ASSERT(message_id == 0);
-        } else {
-            RC_ASSERT(message_id != 0);
+        if (qos > 0) {
             RC_ASSERT(mqtt_get_id(encoded->data, encoded->length) == message_id);
         }
     });
@@ -212,10 +219,10 @@ TEST_CASE("mqtt5 publish properties round-trip")
         property.user_property = encoded_user_property.handle;
         auto message = unique_msg(mqtt_msg_create(4096));
         RC_ASSERT(message != nullptr);
-        auto message_id = uint16_t{0};
+        const auto message_id = static_cast<uint16_t>(qos > 0 ? *rc::gen::inRange(1, 65536) : 0);
         auto *encoded = mqtt5_msg_publish(
                             message.get(), topic.c_str(), payload.data(), static_cast<int>(payload.size()), qos,
-                            retain, &message_id, &property, nullptr);
+                            retain, message_id, &property, nullptr);
         RC_ASSERT(encoded == message.get());
         RC_ASSERT(encoded->length > 0);
         RC_ASSERT(mqtt_get_total_length(encoded->data, encoded->length, nullptr) == encoded->length);
@@ -224,10 +231,7 @@ TEST_CASE("mqtt5 publish properties round-trip")
         RC_ASSERT(mqtt_get_retain(encoded->data) == retain);
         RC_ASSERT(mqtt_get_dup(encoded->data) == 0);
 
-        if (qos == 0) {
-            RC_ASSERT(message_id == 0);
-        } else {
-            RC_ASSERT(message_id != 0);
+        if (qos > 0) {
             RC_ASSERT(mqtt5_get_id(encoded->data, encoded->length) == message_id);
         }
 
@@ -282,10 +286,10 @@ TEST_CASE("mqtt5 publish accepts a topic alias without a topic")
         property.topic_alias = topic_alias;
         auto message = unique_msg(mqtt_msg_create(4096));
         RC_ASSERT(message != nullptr);
-        auto message_id = uint16_t{0};
+        const auto message_id = static_cast<uint16_t>(qos > 0 ? *rc::gen::inRange(1, 65536) : 0);
         auto *encoded = mqtt5_msg_publish(
                             message.get(), "", payload.data(), static_cast<int>(payload.size()), qos,
-                            0, &message_id, &property, nullptr);
+                            0, message_id, &property, nullptr);
         RC_ASSERT(encoded == message.get());
         RC_ASSERT(encoded->length > 0);
         const auto decoded = parse_mqtt5_publish(encoded->data, encoded->length);
@@ -317,10 +321,10 @@ TEST_CASE("mqtt5 publish parser rejects every truncation before the payload")
         property.content_type = content_type.c_str();
         auto message = unique_msg(mqtt_msg_create(4096));
         RC_ASSERT(message != nullptr);
-        auto message_id = uint16_t{0};
+        const auto message_id = static_cast<uint16_t>(qos > 0 ? *rc::gen::inRange(1, 65536) : 0);
         auto *encoded = mqtt5_msg_publish(
                             message.get(), topic.c_str(), payload.data(), static_cast<int>(payload.size()), qos,
-                            0, &message_id, &property, nullptr);
+                            0, message_id, &property, nullptr);
         RC_ASSERT(encoded == message.get());
         RC_ASSERT(encoded->length > 0);
         const auto decoded = parse_mqtt5_publish(encoded->data, encoded->length);
@@ -347,10 +351,10 @@ TEST_CASE("fragmented mqtt publish reassembles")
         const auto buffer_size = mqtt_fixed_header_size + variable_header_length + included_payload;
         auto message = unique_msg(mqtt_msg_create(buffer_size));
         RC_ASSERT(message != nullptr);
-        auto message_id = uint16_t{0};
+        const auto message_id = static_cast<uint16_t>(qos > 0 ? *rc::gen::inRange(1, 65536) : 0);
         auto *encoded = mqtt_msg_publish(
                             message.get(), topic.c_str(), payload.data(), static_cast<int>(payload.size()), qos, 0,
-                            &message_id);
+                            message_id);
         RC_ASSERT(encoded->length > 0);
         RC_ASSERT(encoded->fragmented_msg_total_length ==
                   mqtt_fixed_header_size + variable_header_length + payload.size());
@@ -390,10 +394,10 @@ TEST_CASE("fragmented mqtt publish reassembles")
         const auto buffer_size = mqtt_fixed_header_size + variable_header_length + included_payload;
         auto message = unique_msg(mqtt_msg_create(buffer_size));
         RC_ASSERT(message != nullptr);
-        auto message_id = uint16_t{0};
+        const auto message_id = static_cast<uint16_t>(qos > 0 ? *rc::gen::inRange(1, 65536) : 0);
         auto *encoded = mqtt5_msg_publish(
                             message.get(), topic.c_str(), payload.data(), static_cast<int>(payload.size()), qos, 0,
-                            &message_id, nullptr, nullptr);
+                            message_id, nullptr, nullptr);
         RC_ASSERT(encoded->length > 0);
         RC_ASSERT(encoded->fragmented_msg_total_length ==
                   mqtt_fixed_header_size + variable_header_length + payload.size());
@@ -423,8 +427,7 @@ TEST_CASE("mqtt5_msg_publish joins response_topic and resp_info without truncati
     property.response_topic = "response";
     auto message = unique_msg(mqtt_msg_create(64));
     REQUIRE(message != nullptr);
-    auto message_id = uint16_t{1};
-    auto *encoded = mqtt5_msg_publish(message.get(), "t", "x", 1, 1, 0, &message_id, &property, "info");
+    auto *encoded = mqtt5_msg_publish(message.get(), "t", "x", 1, 1, 0, 1, &property, "info");
     REQUIRE(encoded->length > 0);
     const auto decoded = parse_mqtt5_publish(encoded->data, encoded->length);
     REQUIRE(decoded.has_value());

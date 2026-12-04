@@ -46,7 +46,6 @@ typedef struct mqtt_message {
     size_t buffer_length;
     size_t read_len;
     uint16_t id;
-    uint16_t last_message_id;                 /*!< last generated id when incremental message ids are configured */
     int type;
     int qos;
 } mqtt_message_t;
@@ -111,13 +110,13 @@ esp_err_t mqtt_msg_copy(mqtt_message_t *message, const mqtt_message_t *src);
 esp_err_t mqtt_msg_append(mqtt_message_t *message, const uint8_t *data, size_t length);
 
 mqtt_message_t *mqtt_msg_connect(mqtt_message_t *message, mqtt_connect_info_t *info);
-mqtt_message_t *mqtt_msg_publish(mqtt_message_t *message, const char *topic, const char *data, int data_length, int qos, int retain, uint16_t *message_id);
+mqtt_message_t *mqtt_msg_publish(mqtt_message_t *message, const char *topic, const char *data, int data_length, int qos, int retain, uint16_t message_id);
 mqtt_message_t *mqtt_msg_puback(mqtt_message_t *message, uint16_t message_id);
 mqtt_message_t *mqtt_msg_pubrec(mqtt_message_t *message, uint16_t message_id);
 mqtt_message_t *mqtt_msg_pubrel(mqtt_message_t *message, uint16_t message_id);
 mqtt_message_t *mqtt_msg_pubcomp(mqtt_message_t *message, uint16_t message_id);
-mqtt_message_t *mqtt_msg_subscribe(mqtt_message_t *message, const esp_mqtt_topic_t topic_list[], int size, uint16_t *message_id) __attribute__((nonnull));
-mqtt_message_t *mqtt_msg_unsubscribe(mqtt_message_t *message, const char *topic, uint16_t *message_id);
+mqtt_message_t *mqtt_msg_subscribe(mqtt_message_t *message, const esp_mqtt_topic_t topic_list[], int size, uint16_t message_id) __attribute__((nonnull));
+mqtt_message_t *mqtt_msg_unsubscribe(mqtt_message_t *message, const char *topic, uint16_t message_id);
 mqtt_message_t *mqtt_msg_pingreq(mqtt_message_t *message);
 mqtt_message_t *mqtt_msg_pingresp(mqtt_message_t *message);
 mqtt_message_t *mqtt_msg_disconnect(mqtt_message_t *message);
