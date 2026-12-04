@@ -93,6 +93,9 @@ static void connect_with_client_key_password(esp_mqtt_client_handle_t client, co
     const esp_mqtt_client_config_t mqtt_cfg = {
         .broker.address.uri = uri,
         .broker.verification.certificate = (const char *)ca_local_crt,
+#if CONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY
+               .broker.verification.skip_cert_common_name_check = true,
+#endif
                .credentials.authentication.certificate = (const char *)client_pwd_crt,
                .credentials.authentication.key = (const char *)client_pwd_key,
                .credentials.authentication.key_password = "esp32",
