@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2025-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -55,7 +55,7 @@ outbox_item_handle_t outbox_enqueue(outbox_handle_t outbox, mqtt_message_t *mess
     item->tick = tick;
     item->pending = QUEUED;
     STAILQ_INSERT_TAIL(outbox->list, item, next);
-    outbox->size += item->message->length;
+    outbox->size += item->message->buffer_length;
     ESP_LOGD(TAG, "ENQUEUE msgid=%d, msg_type=%d, len=%zu, size=%"PRIu64, message->id, message->type,
              message->length, outbox_get_size(outbox));
     return item;
@@ -93,7 +93,7 @@ esp_err_t outbox_delete_item(outbox_handle_t outbox, outbox_item_handle_t item_t
     STAILQ_FOREACH(item, outbox->list, next) {
         if (item == item_to_delete) {
             STAILQ_REMOVE(outbox->list, item, outbox_item, next);
-            outbox->size -= item->message->length;
+            outbox->size -= item->message->buffer_length;
             ESP_LOGD(TAG, "DELETE_ITEM msgid=%d, msg_type=%d, remain size=%"PRIu64, item->message->id,
                      item->message->type, outbox_get_size(outbox));
             outbox_item_free(item);
@@ -122,7 +122,7 @@ esp_err_t outbox_delete(outbox_handle_t outbox, int msg_id, int msg_type)
     STAILQ_FOREACH_SAFE(item, outbox->list, next, tmp) {
         if (item->message->id == msg_id && (0xFF & (item->message->type)) == msg_type) {
             STAILQ_REMOVE(outbox->list, item, outbox_item, next);
-            outbox->size -= item->message->length;
+            outbox->size -= item->message->buffer_length;
             outbox_item_free(item);
             ESP_LOGD(TAG, "DELETE msgid=%d, msg_type=%d, remain size=%"PRIu64, msg_id, msg_type, outbox_get_size(outbox));
             return ESP_OK;
@@ -171,7 +171,7 @@ int outbox_delete_single_expired(outbox_handle_t outbox, outbox_tick_t current_t
     STAILQ_FOREACH(item, outbox->list, next) {
         if (current_tick - item->tick > timeout) {
             STAILQ_REMOVE(outbox->list, item, outbox_item, next);
-            outbox->size -= item->message->length;
+            outbox->size -= item->message->buffer_length;
             msg_id = item->message->id;
             outbox_item_free(item);
             ESP_LOGD(TAG, "DELETE_SINGLE_EXPIRED msgid=%d, remain size=%"PRIu64, msg_id, outbox_get_size(outbox));
@@ -188,7 +188,7 @@ int outbox_delete_expired(outbox_handle_t outbox, outbox_tick_t current_tick, ou
     STAILQ_FOREACH_SAFE(item, outbox->list, next, tmp) {
         if (current_tick - item->tick > timeout) {
             STAILQ_REMOVE(outbox->list, item, outbox_item, next);
-            outbox->size -= item->message->length;
+            outbox->size -= item->message->buffer_length;
             ESP_LOGD(TAG, "DELETE_EXPIRED msgid=%d, remain size=%"PRIu64, item->message->id, outbox_get_size(outbox));
             outbox_item_free(item);
             deleted_items ++;
@@ -211,7 +211,7 @@ void outbox_delete_all_items(outbox_handle_t outbox)
     outbox_item_handle_t item, tmp;
     STAILQ_FOREACH_SAFE(item, outbox->list, next, tmp) {
         STAILQ_REMOVE(outbox->list, item, outbox_item, next);
-        outbox->size -= item->message->length;
+        outbox->size -= item->message->buffer_length;
         ESP_LOGD(TAG, "DELETE_ALL_ITEMS msgid=%d, msg_type=%d, remain size=%"PRIu64, item->message->id,
                  item->message->type, outbox_get_size(outbox));
         outbox_item_free(item);

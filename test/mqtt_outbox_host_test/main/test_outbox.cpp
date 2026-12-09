@@ -102,6 +102,18 @@ TEST_CASE("Outbox enqueue")
         REQUIRE(enqueue(outbox.handle, make_msg(2, 1, 3, "de",  2), 0) != nullptr);
         REQUIRE(outbox_get_size(outbox.handle) == 5);
     }
+    SECTION("size accounts allocated buffer_length even when payload is shorter") {
+        mqtt_message_t *msg = mqtt_msg_create(16);
+        REQUIRE(msg != nullptr);
+        REQUIRE(mqtt_msg_append(msg, reinterpret_cast<const uint8_t *>("abcd"), 4) == ESP_OK);
+        msg->id = 1;
+        msg->qos = 1;
+        msg->type = 3;
+        REQUIRE(enqueue(outbox.handle, msg, 0) != nullptr);
+        REQUIRE(outbox_get_size(outbox.handle) == 16);
+        REQUIRE(outbox_delete(outbox.handle, 1, 3) == ESP_OK);
+        REQUIRE(outbox_get_size(outbox.handle) == 0);
+    }
 }
 
 TEST_CASE("Outbox FIFO dequeue")
