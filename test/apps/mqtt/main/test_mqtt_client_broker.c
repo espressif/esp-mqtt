@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2021-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2021-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -8,6 +8,7 @@
 #include "mqtt_client.h"
 #include "esp_log.h"
 #include "esp_mac.h"
+#include "test_mqtt_local_broker.h"
 
 #define WAIT_FOR_EVENT(event) \
     TEST_ASSERT_TRUE(xEventGroupWaitBits(s_event_group, event, pdTRUE, pdTRUE, pdMS_TO_TICKS(COMMON_OPERATION_TIMEOUT)) & event);
@@ -103,7 +104,7 @@ static void mqtt_event_handler(void *handler_args, esp_event_base_t base, int32_
 bool mqtt_connect_disconnect(void)
 {
     const esp_mqtt_client_config_t mqtt_cfg = {
-        .broker.address.uri = CONFIG_MQTT_TEST_BROKER_URI,
+        .broker.address.uri = MQTT_LOCAL_BROKER_URI,
         .network.disable_auto_reconnect = true,
     };
     s_event_group = xEventGroupCreate();
@@ -124,7 +125,7 @@ bool mqtt_connect_disconnect(void)
 bool mqtt_subscribe_publish(void)
 {
     const esp_mqtt_client_config_t mqtt_cfg = {
-        .broker.address.uri = CONFIG_MQTT_TEST_BROKER_URI,
+        .broker.address.uri = MQTT_LOCAL_BROKER_URI,
     };
     char *topic = append_mac("topic");
     TEST_ASSERT_TRUE(NULL != topic);
@@ -154,13 +155,13 @@ bool mqtt_lwt_clean_disconnect(void)
     char *lwt = append_mac("lwt");
     TEST_ASSERT_TRUE(lwt);
     const esp_mqtt_client_config_t mqtt_cfg1 = {
-        .broker.address.uri = CONFIG_MQTT_TEST_BROKER_URI,
+        .broker.address.uri = MQTT_LOCAL_BROKER_URI,
         .credentials.set_null_client_id = true,
         .session.last_will.topic = lwt,
         .session.last_will.msg = "lwt_msg"
     };
     const esp_mqtt_client_config_t mqtt_cfg2 = {
-        .broker.address.uri = CONFIG_MQTT_TEST_BROKER_URI,
+        .broker.address.uri = MQTT_LOCAL_BROKER_URI,
         .credentials.set_null_client_id = true,
         .session.last_will.topic = lwt,
         .session.last_will.msg = "lwt_msg"
@@ -202,7 +203,7 @@ bool mqtt_lwt_clean_disconnect(void)
 bool mqtt_subscribe_payload(void)
 {
     const esp_mqtt_client_config_t mqtt_cfg = {
-        .broker.address.uri = CONFIG_MQTT_TEST_BROKER_URI,
+        .broker.address.uri = MQTT_LOCAL_BROKER_URI,
         .network.disable_auto_reconnect = true,
     };
     char *topic = append_mac("topic");

@@ -10,6 +10,7 @@
 #include "mqtt5_client.h"
 #include "esp_log.h"
 #include "esp_mac.h"
+#include "test_mqtt_local_broker.h"
 
 #define WAIT_FOR_EVENT(event) \
     TEST_ASSERT_TRUE(xEventGroupWaitBits(s_event_group, event, pdTRUE, pdTRUE, pdMS_TO_TICKS(COMMON_OPERATION_TIMEOUT)) & event);
@@ -111,7 +112,7 @@ static void mqtt5_event_handler(void *handler_args, esp_event_base_t base, int32
 bool mqtt5_connect_disconnect(void)
 {
     const esp_mqtt_client_config_t mqtt5_cfg = {
-        .broker.address.uri = CONFIG_MQTT5_TEST_BROKER_URI,
+        .broker.address.uri = MQTT_LOCAL_BROKER_URI,
         .network.disable_auto_reconnect = true,
         .session.protocol_ver = MQTT_PROTOCOL_V_5,
     };
@@ -152,7 +153,7 @@ bool mqtt5_connect_disconnect(void)
 bool mqtt5_subscribe_publish(void)
 {
     const esp_mqtt_client_config_t mqtt5_cfg = {
-        .broker.address.uri = CONFIG_MQTT5_TEST_BROKER_URI,
+        .broker.address.uri = MQTT_LOCAL_BROKER_URI,
         .session.protocol_ver = MQTT_PROTOCOL_V_5,
     };
     esp_mqtt5_publish_property_config_t publish_property = {
@@ -200,14 +201,14 @@ bool mqtt5_lwt_clean_disconnect(void)
     char *lwt = append_mac("lwt");
     TEST_ASSERT_TRUE(lwt);
     const esp_mqtt_client_config_t mqtt5_cfg1 = {
-        .broker.address.uri = CONFIG_MQTT5_TEST_BROKER_URI,
+        .broker.address.uri = MQTT_LOCAL_BROKER_URI,
         .credentials.set_null_client_id = true,
         .session.last_will.topic = lwt,
         .session.last_will.msg = "lwt_msg",
         .session.protocol_ver = MQTT_PROTOCOL_V_5,
     };
     const esp_mqtt_client_config_t mqtt5_cfg2 = {
-        .broker.address.uri = CONFIG_MQTT5_TEST_BROKER_URI,
+        .broker.address.uri = MQTT_LOCAL_BROKER_URI,
         .credentials.set_null_client_id = true,
         .session.last_will.topic = lwt,
         .session.last_will.msg = "lwt_msg",
@@ -261,7 +262,7 @@ bool mqtt5_lwt_clean_disconnect(void)
 bool mqtt5_subscribe_payload(void)
 {
     const esp_mqtt_client_config_t mqtt5_cfg = {
-        .broker.address.uri = CONFIG_MQTT5_TEST_BROKER_URI,
+        .broker.address.uri = MQTT_LOCAL_BROKER_URI,
         .network.disable_auto_reconnect = true,
         .session.protocol_ver = MQTT_PROTOCOL_V_5,
     };
@@ -316,7 +317,7 @@ bool mqtt5_server_properties(void)
     s_server_props_received = false;
     memset(&s_server_props, 0, sizeof(s_server_props));
     const esp_mqtt_client_config_t mqtt5_cfg = {
-        .broker.address.uri = CONFIG_MQTT5_TEST_BROKER_URI,
+        .broker.address.uri = MQTT_LOCAL_BROKER_URI,
         .network.disable_auto_reconnect = true,
         .session.protocol_ver = MQTT_PROTOCOL_V_5,
     };

@@ -1,7 +1,7 @@
 ## IDF Component Manager Manifest File
 dependencies:
   espressif/mosquitto:
-    version: ">=2.0.20"
+    version: ">=2.0.20~9"
   protocol_examples_common:
     path: ${IDF_PATH}/examples/common_components/protocol_examples_common
   espressif/mqtt:
