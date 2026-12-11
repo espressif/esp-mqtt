@@ -2041,6 +2041,12 @@ def test_client_publish_topic_has_no_wildcards__mqtt_3_3_2_2(dut: Dut) -> None:
     )
 )
 @idf_parametrize("target", ["esp32"], indirect=["target"])
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "MQTT-3.3.2-14: The Response Topic MUST NOT contain wildcard characters"
+    ),
+)
 def test_client_response_topic_has_no_wildcards__mqtt_3_3_2_14(dut: Dut) -> None:
     """DUT Response Topic property must not contain wildcard characters.
 

@@ -11,6 +11,7 @@
 #include "mqtt_config.h"
 
 #define MQTT_MAX_FIXED_HEADER_SIZE 5
+#define MQTT_MAX_REMAINING_LENGTH (((1U << 28) - 1))
 #define MQTT_3_1_VARIABLE_HEADER_SIZE 12
 #define MQTT_3_1_1_VARIABLE_HEADER_SIZE 10
 
@@ -321,6 +322,75 @@ uint16_t mqtt_get_id(uint8_t *buffer, size_t length)
     default:
         return 0;
     }
+}
+
+static bool msg_add_size(size_t *total, size_t extra)
+{
+    if (extra > SIZE_MAX - *total) {
+        return false;
+    }
+
+    *total += extra;
+    return true;
+}
+
+static bool msg_add_string(size_t *total, const char *string)
+{
+    if (!string || string[0] == '\0') {
+        return false;
+    }
+
+    size_t len = strlen(string);
+    return len <= UINT16_MAX && msg_add_size(total, len + 2);
+}
+
+/* The fixed header is reserved at its largest encoding, so the result is an upper bound. */
+static size_t msg_required_size_finish(size_t size)
+{
+    if (size > MQTT_MAX_REMAINING_LENGTH + MQTT_MAX_FIXED_HEADER_SIZE) {
+        return 0;
+    }
+
+    return size;
+}
+
+size_t mqtt_msg_publish_required_size(const char *topic, size_t data_length, int qos)
+{
+    size_t size = MQTT_MAX_FIXED_HEADER_SIZE + (qos > 0 ? 2 : 0);
+
+    if (!msg_add_string(&size, topic) || !msg_add_size(&size, data_length)) {
+        return 0;
+    }
+
+    return msg_required_size_finish(size);
+}
+
+size_t mqtt_msg_subscribe_required_size(const esp_mqtt_topic_t topic_list[], int size)
+{
+    if (!topic_list || size <= 0) {
+        return 0;
+    }
+
+    size_t total = MQTT_MAX_FIXED_HEADER_SIZE + 2;
+
+    for (int topic_number = 0; topic_number < size; ++topic_number) {
+        if (!msg_add_string(&total, topic_list[topic_number].filter) || !msg_add_size(&total, 1)) {
+            return 0;
+        }
+    }
+
+    return msg_required_size_finish(total);
+}
+
+size_t mqtt_msg_unsubscribe_required_size(const char *topic)
+{
+    size_t total = MQTT_MAX_FIXED_HEADER_SIZE + 2;
+
+    if (!msg_add_string(&total, topic)) {
+        return 0;
+    }
+
+    return msg_required_size_finish(total);
 }
 
 mqtt_message_t *mqtt_msg_connect(mqtt_message_t *message, mqtt_connect_info_t *info)

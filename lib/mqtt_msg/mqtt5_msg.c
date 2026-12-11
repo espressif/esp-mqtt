@@ -13,6 +13,7 @@
 #include "sys/queue.h"
 
 #define MQTT5_MAX_FIXED_HEADER_SIZE 5
+#define MQTT5_MAX_REMAINING_LENGTH (((1U << 28) - 1))
 #define MQTT5_MAX_PROPERTY_STRING_LEN (16 * 1024)
 
 static const char *TAG = "mqtt5_msg";
@@ -1275,6 +1276,213 @@ esp_err_t mqtt5_msg_parse_connack_property(uint8_t *buffer, size_t buffer_len, m
     }
 
     return ESP_OK;
+}
+
+static bool mqtt5_add_size(size_t *total, size_t extra)
+{
+    if (extra > SIZE_MAX - *total) {
+        return false;
+    }
+
+    *total += extra;
+    return true;
+}
+
+static bool mqtt5_add_utf8(size_t *total, size_t str_len, size_t prefix)
+{
+    if (str_len > UINT16_MAX || prefix > SIZE_MAX - str_len) {
+        return false;
+    }
+
+    return mqtt5_add_size(total, prefix + str_len);
+}
+
+static bool mqtt5_add_user_properties(size_t *total, mqtt5_user_property_handle_t user_property)
+{
+    if (!user_property) {
+        return true;
+    }
+
+    mqtt5_user_property_item_t item;
+    STAILQ_FOREACH(item, user_property, next) {
+        size_t key_len = item->key ? strlen(item->key) : 0;
+        size_t value_len = item->value ? strlen(item->value) : 0;
+
+        if (!mqtt5_add_utf8(total, key_len, 3) || !mqtt5_add_utf8(total, value_len, 2)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool mqtt5_add_topic_filter(size_t *total, const char *filter, bool is_share_subscribe,
+                                   const char *share_name)
+{
+    if (!filter || filter[0] == '\0') {
+        return false;
+    }
+
+    size_t filter_len = strlen(filter);
+
+    if (is_share_subscribe) {
+        if (!share_name) {
+            return false;
+        }
+
+        size_t share_len = strlen(share_name);
+
+        if (share_len > UINT16_MAX || filter_len > UINT16_MAX) {
+            return false;
+        }
+
+        filter_len += share_len + sizeof("$share//") - 1;
+    }
+
+    return mqtt5_add_utf8(total, filter_len, 2);
+}
+
+/* The fixed header and the property length are reserved at their largest encodings, so the
+   result is an upper bound of the encoded size, not the exact size. */
+static size_t mqtt5_required_size_finish(size_t size)
+{
+    if (size == 0 || size > MQTT5_MAX_REMAINING_LENGTH + MQTT5_MAX_FIXED_HEADER_SIZE) {
+        return 0;
+    }
+
+    return size;
+}
+
+static size_t mqtt5_msg_publish_properties_size(const esp_mqtt5_publish_property_config_t *property,
+                                                const char *resp_info)
+{
+    /* One-byte property-length placeholder, plus room for a longer encoding. */
+    size_t size = 4;
+
+    if (!property) {
+        return size;
+    }
+
+    if (property->payload_format_indicator && !mqtt5_add_size(&size, 2)) {
+        return 0;
+    }
+
+    if (property->message_expiry_interval && !mqtt5_add_size(&size, 5)) {
+        return 0;
+    }
+
+    if (property->topic_alias && !mqtt5_add_size(&size, 3)) {
+        return 0;
+    }
+
+    if (property->response_topic) {
+        size_t topic_len;
+
+        if (resp_info && resp_info[0] != '\0') {
+            size_t prefix_len = strlen(property->response_topic);
+            size_t info_len = strlen(resp_info);
+
+            if (prefix_len > SIZE_MAX - info_len || prefix_len + info_len == SIZE_MAX) {
+                return 0;
+            }
+
+            topic_len = prefix_len + info_len + 1;
+        } else {
+            topic_len = strlen(property->response_topic);
+        }
+
+        if (!mqtt5_add_utf8(&size, topic_len, 3)) {
+            return 0;
+        }
+    }
+
+    if (property->correlation_data && property->correlation_data_len &&
+            !mqtt5_add_utf8(&size, property->correlation_data_len, 3)) {
+        return 0;
+    }
+
+    if (!mqtt5_add_user_properties(&size, property->user_property)) {
+        return 0;
+    }
+
+    if (property->content_type) {
+        if (!mqtt5_add_utf8(&size, strlen(property->content_type), 3)) {
+            return 0;
+        }
+    }
+
+    return size;
+}
+
+size_t mqtt5_msg_publish_required_size(const char *topic, size_t data_length, int qos,
+                                       const esp_mqtt5_publish_property_config_t *property, const char *resp_info)
+{
+    bool has_topic = topic && topic[0] != '\0';
+
+    if (!has_topic && (!property || !property->topic_alias)) {
+        return 0;
+    }
+
+    size_t size = MQTT5_MAX_FIXED_HEADER_SIZE + (qos > 0 ? 2 : 0);
+
+    if (!mqtt5_add_utf8(&size, has_topic ? strlen(topic) : 0, 2)) {
+        return 0;
+    }
+
+    size_t properties = mqtt5_msg_publish_properties_size(property, resp_info);
+
+    if (properties == 0 || !mqtt5_add_size(&size, properties) || !mqtt5_add_size(&size, data_length)) {
+        return 0;
+    }
+
+    return mqtt5_required_size_finish(size);
+}
+
+size_t mqtt5_msg_subscribe_required_size(const esp_mqtt_topic_t *topic_list, int size,
+                                         const esp_mqtt5_subscribe_property_config_t *property)
+{
+    if (!topic_list || size <= 0) {
+        return 0;
+    }
+
+    /* Packet id, plus the property length reserved at its largest encoding. */
+    size_t total = MQTT5_MAX_FIXED_HEADER_SIZE + 2 + 4;
+    bool is_share = property && property->is_share_subscribe;
+    const char *share_name = property ? property->share_name : NULL;
+
+    if (property) {
+        if (property->subscribe_id && !mqtt5_add_size(&total, 5)) {
+            return 0;
+        }
+
+        if (!mqtt5_add_user_properties(&total, property->user_property)) {
+            return 0;
+        }
+    }
+
+    for (int topic_number = 0; topic_number < size; ++topic_number) {
+        if (!mqtt5_add_topic_filter(&total, topic_list[topic_number].filter, is_share, share_name) ||
+                !mqtt5_add_size(&total, 1)) {
+            return 0;
+        }
+    }
+
+    return mqtt5_required_size_finish(total);
+}
+
+size_t mqtt5_msg_unsubscribe_required_size(const char *topic, const esp_mqtt5_unsubscribe_property_config_t *property)
+{
+    size_t total = MQTT5_MAX_FIXED_HEADER_SIZE + 2 + 4;
+    bool is_share = property && property->is_share_subscribe;
+
+    if (property && !mqtt5_add_user_properties(&total, property->user_property)) {
+        return 0;
+    }
+
+    if (!mqtt5_add_topic_filter(&total, topic, is_share, property ? property->share_name : NULL)) {
+        return 0;
+    }
+
+    return mqtt5_required_size_finish(total);
 }
 
 mqtt_message_t *mqtt5_msg_publish(mqtt_message_t *message, const char *topic, const char *data, int data_length,

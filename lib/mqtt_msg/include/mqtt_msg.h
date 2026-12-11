@@ -109,6 +109,10 @@ mqtt_message_t *mqtt_msg_dup(const mqtt_message_t *message);
 esp_err_t mqtt_msg_copy(mqtt_message_t *message, const mqtt_message_t *src);
 esp_err_t mqtt_msg_append(mqtt_message_t *message, const uint8_t *data, size_t length);
 
+size_t mqtt_msg_publish_required_size(const char *topic, size_t data_length, int qos);
+size_t mqtt_msg_subscribe_required_size(const esp_mqtt_topic_t topic_list[], int size);
+size_t mqtt_msg_unsubscribe_required_size(const char *topic);
+
 mqtt_message_t *mqtt_msg_connect(mqtt_message_t *message, mqtt_connect_info_t *info);
 mqtt_message_t *mqtt_msg_publish(mqtt_message_t *message, const char *topic, const char *data, int data_length, int qos, int retain, uint16_t message_id);
 mqtt_message_t *mqtt_msg_puback(mqtt_message_t *message, uint16_t message_id);

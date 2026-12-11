@@ -5,9 +5,13 @@
  */
 #include "test_mqtt_msg_utils.hpp"
 #include <catch2/catch_test_macros.hpp>
+#include <rapidcheck.h>
+#include <rapidcheck/catch.h>
 #include <array>
 #include <cstdint>
+#include <string>
 #include <string_view>
+#include <vector>
 
 extern "C" {
 #include "mqtt5_msg.h"
@@ -128,4 +132,56 @@ TEST_CASE("mqtt5_msg_subscribe encodes shared subscription topic without truncat
     REQUIRE(encoded->length > 0);
     const auto expected = std::string_view{"\x00\x10$share/group/a/b", 18};
     REQUIRE(as_string_view(encoded->data, encoded->length).find(expected) != std::string_view::npos);
+}
+
+TEST_CASE("mqtt_msg_subscribe_required_size and mqtt5_msg_subscribe_required_size fit the encoded packet")
+{
+    static constexpr size_t max_slack = 3;
+    rc::prop("subscribe fits its required size", []() {
+        const int topic_count = *rc::gen::inRange(1, 5);
+        std::vector<std::string> filters;
+        std::vector<esp_mqtt_topic_t> topics;
+
+        for (int i = 0; i < topic_count; ++i) {
+            filters.push_back(generate_bytes(*rc::gen::inRange(1, 200), 1, 127));
+        }
+
+        for (const std::string &filter : filters) {
+            topics.push_back({.filter = filter.c_str(), .qos = *rc::gen::inRange(0, 3)});
+        }
+
+        const size_t subscribe_required_size = mqtt_msg_subscribe_required_size(topics.data(), topic_count);
+        auto subscribe = unique_msg(mqtt_msg_create(subscribe_required_size));
+        RC_ASSERT(subscribe != nullptr);
+        mqtt_msg_subscribe(subscribe.get(), topics.data(), topic_count, 1);
+        RC_ASSERT(subscribe->length > 0);
+        RC_ASSERT(subscribe_required_size - subscribe->length <= max_slack);
+    });
+    esp_mqtt_topic_t missing_filter = {.filter = nullptr, .qos = 0};
+    esp_mqtt_topic_t empty_filter = {.filter = "", .qos = 0};
+    REQUIRE(mqtt_msg_subscribe_required_size(&missing_filter, 1) == 0);
+    REQUIRE(mqtt_msg_subscribe_required_size(&empty_filter, 1) == 0);
+    REQUIRE(mqtt_msg_subscribe_required_size(&empty_filter, 0) == 0);
+    constexpr size_t mqtt5_max_slack = 6;
+    const std::string long_value(200, 'v');
+    user_properties user_property;
+    REQUIRE(mqtt5_msg_set_user_property(user_property.out(), "key", 3, long_value.c_str(), long_value.size()) == ESP_OK);
+    REQUIRE(mqtt5_msg_set_user_property(user_property.out(), "k2", 2, "v2", 2) == ESP_OK);
+    const esp_mqtt_topic_t topics[] = {{.filter = "a/b", .qos = 1}, {.filter = "c/#", .qos = 2}};
+    esp_mqtt5_subscribe_property_config_t subscribe_property = {};
+    subscribe_property.subscribe_id = 1000;
+    subscribe_property.no_local_flag = true;
+    subscribe_property.retain_handle = 1;
+    subscribe_property.is_share_subscribe = true;
+    subscribe_property.share_name = "group";
+    subscribe_property.user_property = user_property.handle;
+    const size_t subscribe_required_size = mqtt5_msg_subscribe_required_size(topics, 2, &subscribe_property);
+    auto subscribe = unique_msg(mqtt_msg_create(subscribe_required_size));
+    REQUIRE(subscribe != nullptr);
+    mqtt5_msg_subscribe(subscribe.get(), topics, 2, 1, &subscribe_property);
+    REQUIRE(subscribe->length > 0);
+    REQUIRE(subscribe_required_size - subscribe->length <= mqtt5_max_slack);
+    subscribe_property.share_name = nullptr;
+    REQUIRE(mqtt5_msg_subscribe_required_size(topics, 2, &subscribe_property) == 0);
+    REQUIRE(mqtt5_msg_subscribe_required_size(topics, 0, &subscribe_property) == 0);
 }

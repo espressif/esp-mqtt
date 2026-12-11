@@ -102,6 +102,18 @@ TEST_CASE("Outbox enqueue")
         REQUIRE(enqueue(outbox.handle, make_msg(2, 1, 3, "de",  2), 0) != nullptr);
         REQUIRE(outbox_get_size(outbox.handle) == 5);
     }
+    SECTION("size accounts allocated buffer_length even when payload is shorter") {
+        mqtt_message_t *msg = mqtt_msg_create(16);
+        REQUIRE(msg != nullptr);
+        REQUIRE(mqtt_msg_append(msg, reinterpret_cast<const uint8_t *>("abcd"), 4) == ESP_OK);
+        msg->id = 1;
+        msg->qos = 1;
+        msg->type = 3;
+        REQUIRE(enqueue(outbox.handle, msg, 0) != nullptr);
+        REQUIRE(outbox_get_size(outbox.handle) == 16);
+        REQUIRE(outbox_delete(outbox.handle, 1, 3) == ESP_OK);
+        REQUIRE(outbox_get_size(outbox.handle) == 0);
+    }
 }
 
 TEST_CASE("Outbox FIFO dequeue")
@@ -407,6 +419,21 @@ TEST_CASE("mqtt_msg_append copies at the previous length")
     REQUIRE(message->length == 5);
     REQUIRE(std::string(reinterpret_cast<char *>(message->data), message->length) == "ABCDE");
     mqtt_msg_destroy(message);
+}
+
+TEST_CASE("Outbox takes the original message allocation")
+{
+    OutboxGuard outbox;
+    mqtt_message_t *message = make_msg(23, 1, 3, "payload", 7);
+    REQUIRE(message != nullptr);
+    uint8_t *original_data = message->data;
+    outbox_item_handle_t item = outbox_enqueue(outbox.handle, message, 0);
+    REQUIRE(item != nullptr);
+    size_t len;
+    uint16_t id;
+    int type;
+    int qos;
+    REQUIRE(outbox_item_get_data(item, &len, &id, &type, &qos) == original_data);
 }
 
 TEST_CASE("mqtt_msg_copy compacting a header-offset message")
