@@ -209,6 +209,7 @@ int do_destroy(int argc, char **argv)
                                      conformance_mqtt_event_handler);
     esp_mqtt_client_destroy(command_context.mqtt_client);
     command_context.mqtt_client = nullptr;
+    command_context.publish_property = {};
     command_context.subscribe_property = {};
     command_context.subscribe_share_name.clear();
     ESP_LOGI(TAG, "mqtt client for tests destroyed");

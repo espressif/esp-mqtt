@@ -484,7 +484,9 @@ void conformance_apply_config(command_context_t *ctx, parsed_config config)
         },
         [&](unique_publish_property_config & property_config)
         {
-            esp_mqtt5_client_set_publish_property(ctx->mqtt_client, property_config.data.get());
+            if (esp_mqtt5_client_set_publish_property(ctx->mqtt_client, property_config.data.get()) == ESP_OK) {
+                ctx->publish_property = std::move(property_config);
+            }
         },
         [&](unique_subscribe_property_config & property_config)
         {
