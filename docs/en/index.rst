@@ -220,7 +220,11 @@ Publish vs. enqueue
   QoS0 publish fails when disconnected; QoS1/2 are stored in the outbox until ACK.
 - :c:func:`esp_mqtt_client_enqueue` puts the message into the outbox first and
   lets the MQTT task send it when possible. With ``store=true`` even QoS0 can be
-  queued locally (useful across brief disconnects).
+  queued locally (useful across brief disconnects). Enqueue performs no network
+  I/O and does not wait for the client API lock, so it is not delayed by the MQTT
+  task's network operations or event handlers. It only takes short internal
+  outbox and MQTT 5 property locks. Do not destroy the client or change its
+  protocol version concurrently with enqueue.
 
 
 Change Settings in Project Configuration Menu

@@ -56,6 +56,13 @@ extern "C" {
 # define MQTT_API_UNLOCK(c)        xSemaphoreGiveRecursive(c->api_lock)
 #endif /* MQTT_USE_API_LOCKS */
 
+#define MQTT_OUTBOX_LOCK(c)        xSemaphoreTakeRecursive(c->outbox_lock, portMAX_DELAY)
+#define MQTT_OUTBOX_UNLOCK(c)      xSemaphoreGiveRecursive(c->outbox_lock)
+#ifdef MQTT_PROTOCOL_5
+#define MQTT5_STATE_LOCK(c)        xSemaphoreTakeRecursive(c->mqtt5_state_lock, portMAX_DELAY)
+#define MQTT5_STATE_UNLOCK(c)      xSemaphoreGiveRecursive(c->mqtt5_state_lock)
+#endif
+
 typedef struct mqtt_connection {
     mqtt_message_t outbound_message;
     mqtt_connect_info_t information;
@@ -138,6 +145,10 @@ struct esp_mqtt_client {
     outbox_handle_t outbox;
     EventGroupHandle_t status_bits;
     SemaphoreHandle_t  api_lock;
+    SemaphoreHandle_t  outbox_lock;
+#ifdef MQTT_PROTOCOL_5
+    SemaphoreHandle_t  mqtt5_state_lock;
+#endif
     _Atomic uint16_t   last_message_id;
     TaskHandle_t       task_handle;
     atomic_bool        task_running;

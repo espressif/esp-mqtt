@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 #include "esp_transport.h"
+#include <algorithm>
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
@@ -175,18 +176,64 @@ static EventBits_t track_event_group_wait_bits(EventGroupHandle_t event_group,
     return stopped_bit;
 }
 
+/* esp_mqtt_client_init creates api_lock, outbox_lock and (with MQTT 5 enabled) mqtt5_state_lock in this order. */
+enum tracked_lock { API_LOCK, OUTBOX_LOCK, MQTT5_STATE_LOCK, TRACKED_LOCK_COUNT };
+
+struct lock_trace_t {
+    std::array<int, TRACKED_LOCK_COUNT> storage;
+    int created;
+    std::array<int, TRACKED_LOCK_COUNT> held;
+    std::vector<tracked_lock> taken;
+};
+
+static lock_trace_t lock_trace;
+
+static tracked_lock lock_index(QueueHandle_t mutex)
+{
+    return static_cast<tracked_lock>(reinterpret_cast<int *>(mutex) - lock_trace.storage.data());
+}
+
+static QueueHandle_t create_tracked_mutex(const uint8_t, int)
+{
+#ifdef CONFIG_MQTT_PROTOCOL_5
+    constexpr int locks_per_client = TRACKED_LOCK_COUNT;
+#else
+    constexpr int locks_per_client = MQTT5_STATE_LOCK;
+#endif
+    return reinterpret_cast<QueueHandle_t>(&lock_trace.storage[lock_trace.created++ % locks_per_client]);
+}
+
+static BaseType_t take_tracked_mutex(QueueHandle_t mutex, TickType_t, int)
+{
+    lock_trace.taken.push_back(lock_index(mutex));
+    lock_trace.held[lock_index(mutex)]++;
+    return pdTRUE;
+}
+
+static BaseType_t give_tracked_mutex(QueueHandle_t mutex, int)
+{
+    lock_trace.held[lock_index(mutex)]--;
+    return pdTRUE;
+}
+
+static bool no_lock_held()
+{
+    return std::ranges::all_of(lock_trace.held, [](int depth) {
+        return depth == 0;
+    });
+}
+
 SCENARIO("MQTT Client Operation")
 {
     // Set expectations for the mocked calls.
-    int mtx = 0;
     int transport_list = 0;
     int transport = 0;
     int event_group = 0;
+    lock_trace = {};
     esp_timer_get_time_IgnoreAndReturn(0);
-    xQueueTakeMutexRecursive_IgnoreAndReturn(true);
-    xQueueGiveMutexRecursive_IgnoreAndReturn(true);
-    xQueueCreateMutex_ExpectAnyArgsAndReturn(
-        reinterpret_cast<QueueHandle_t>(&mtx));
+    xQueueTakeMutexRecursive_Stub(take_tracked_mutex);
+    xQueueGiveMutexRecursive_Stub(give_tracked_mutex);
+    xQueueCreateMutex_Stub(create_tracked_mutex);
     xEventGroupCreate_IgnoreAndReturn(
         reinterpret_cast<EventGroupHandle_t>(&event_group));
     esp_transport_list_init_IgnoreAndReturn(
@@ -475,8 +522,6 @@ SCENARIO("MQTT Client Operation")
                 REQUIRE(esp_mqtt_client_get_outbox_size(client.get()) == expected_size);
             }
             SECTION("client packet IDs remain sequential") {
-                xQueueCreateMutex_IgnoreAndReturn(
-                    reinterpret_cast<QueueHandle_t>(&mtx));
                 esp_transport_write_Stub(capture_last_packet_write);
                 test_mqtt_client_set_connected(
                     client.get(), reinterpret_cast<esp_transport_handle_t>(&transport));
@@ -688,6 +733,27 @@ SCENARIO("MQTT Client Operation")
                 REQUIRE(esp_mqtt_client_get_outbox_size(client.get()) >
                         static_cast<int>(single_msg_size));
             }
+            SECTION("enqueue takes only the outbox lock") {
+                const size_t single_msg_size = mqtt_msg_publish_required_size("t", 1, 1);
+                config.outbox.limit = single_msg_size;
+                REQUIRE(esp_mqtt_set_config(client.get(), &config) == ESP_OK);
+                lock_trace.taken.clear();
+                REQUIRE(esp_mqtt_client_enqueue(client.get(), "t", "x",
+                                                0, 1, 0, true) > 0);
+                REQUIRE(lock_trace.taken == std::vector{OUTBOX_LOCK, OUTBOX_LOCK});
+                lock_trace.taken.clear();
+                REQUIRE(esp_mqtt_client_enqueue(client.get(), "t", "x",
+                                                0, 1, 0, true) == -2);
+                REQUIRE(lock_trace.taken == std::vector{OUTBOX_LOCK});
+                REQUIRE(no_lock_held());
+            }
+            SECTION("publish takes the outbox lock inside the API lock") {
+                lock_trace.taken.clear();
+                REQUIRE(esp_mqtt_client_publish(client.get(), "t", "x", 0, 1, 0) > 0);
+                REQUIRE(lock_trace.taken.front() == API_LOCK);
+                REQUIRE(std::ranges::find(lock_trace.taken, OUTBOX_LOCK) != lock_trace.taken.end());
+                REQUIRE(no_lock_held());
+            }
             SECTION("publish and enqueue reject invalid payload and empty topic") {
                 REQUIRE(esp_mqtt_client_publish(client.get(), "t", nullptr, 4, 0, 0) == -1);
                 REQUIRE(esp_mqtt_client_publish(client.get(), "", "x", 1, 1, 0) == -1);
@@ -700,7 +766,6 @@ SCENARIO("MQTT Client Operation")
         }
 #ifdef CONFIG_MQTT_PROTOCOL_5
         SECTION("enqueue includes MQTT 5 publish properties in the wire size") {
-            xQueueCreateMutex_IgnoreAndReturn(reinterpret_cast<QueueHandle_t>(&mtx));
             config.session.protocol_ver = MQTT_PROTOCOL_V_5;
             auto mqtt5_client = unique_mqtt_client{esp_mqtt_client_init(&config)};
             REQUIRE(mqtt5_client != nullptr);
@@ -716,7 +781,6 @@ SCENARIO("MQTT Client Operation")
             REQUIRE(esp_mqtt_client_get_outbox_size(mqtt5_client.get()) > size_without);
         }
         SECTION("failed enqueue clears staged MQTT 5 publish properties") {
-            xQueueCreateMutex_IgnoreAndReturn(reinterpret_cast<QueueHandle_t>(&mtx));
             config.session.protocol_ver = MQTT_PROTOCOL_V_5;
             auto mqtt5_client = unique_mqtt_client{esp_mqtt_client_init(&config)};
             REQUIRE(mqtt5_client != nullptr);
@@ -733,9 +797,58 @@ SCENARIO("MQTT Client Operation")
                                             0, 1, 0, true) > 0);
             REQUIRE(esp_mqtt_client_get_outbox_size(mqtt5_client.get()) ==
                     2 * size_without);
+            esp_mqtt5_publish_property_config_t stale = {};
+            stale.content_type = "text/plain";
+            REQUIRE(esp_mqtt5_client_set_publish_property(mqtt5_client.get(),
+                                                          &stale) == ESP_OK);
+            REQUIRE(esp_mqtt_client_enqueue(mqtt5_client.get(), "t", "x",
+                                            0, 0, 0, false) == -1);
+            REQUIRE(esp_mqtt_client_enqueue(mqtt5_client.get(), "t", "x",
+                                            0, 1, 0, true) > 0);
+            REQUIRE(esp_mqtt_client_get_outbox_size(mqtt5_client.get()) ==
+                    3 * size_without);
+        }
+        SECTION("MQTT 5 enqueue takes the property lock then the outbox lock, never the API lock") {
+            config.session.protocol_ver = MQTT_PROTOCOL_V_5;
+            auto mqtt5_client = unique_mqtt_client{esp_mqtt_client_init(&config)};
+            REQUIRE(mqtt5_client != nullptr);
+            esp_mqtt5_publish_property_config_t property = {};
+            property.content_type = "text/plain";
+            lock_trace.taken.clear();
+            REQUIRE(esp_mqtt5_client_set_publish_property(mqtt5_client.get(),
+                                                          &property) == ESP_OK);
+            REQUIRE(lock_trace.taken == std::vector{MQTT5_STATE_LOCK});
+            lock_trace.taken.clear();
+            REQUIRE(esp_mqtt_client_enqueue(mqtt5_client.get(), "t", "x",
+                                            0, 1, 0, true) > 0);
+            REQUIRE(lock_trace.taken == std::vector{MQTT5_STATE_LOCK, OUTBOX_LOCK, OUTBOX_LOCK});
+            lock_trace.taken.clear();
+            REQUIRE(esp_mqtt_client_enqueue(mqtt5_client.get(), "", "x",
+                                            1, 1, 0, true) == -1);
+            REQUIRE(lock_trace.taken == std::vector{MQTT5_STATE_LOCK});
+            REQUIRE(no_lock_held());
+        }
+        SECTION("MQTT 5 publish follows the api, property, outbox lock order") {
+            config.session.protocol_ver = MQTT_PROTOCOL_V_5;
+            auto mqtt5_client = unique_mqtt_client{esp_mqtt_client_init(&config)};
+            REQUIRE(mqtt5_client != nullptr);
+            lock_trace.taken.clear();
+            REQUIRE(esp_mqtt_client_publish(mqtt5_client.get(), "t", "x", 0, 1, 0) > 0);
+            REQUIRE(lock_trace.taken == std::vector{API_LOCK, MQTT5_STATE_LOCK, OUTBOX_LOCK, OUTBOX_LOCK});
+            REQUIRE(no_lock_held());
+            lock_trace.taken.clear();
+            REQUIRE(esp_mqtt_client_publish(mqtt5_client.get(), "", "x", 1, 1, 0) == -1);
+            REQUIRE(lock_trace.taken == std::vector{API_LOCK, MQTT5_STATE_LOCK});
+            REQUIRE(no_lock_held());
+            const size_t pub_size = mqtt5_msg_publish_required_size("t", 1, 1, nullptr, nullptr);
+            config.outbox.limit = pub_size;
+            REQUIRE(esp_mqtt_set_config(mqtt5_client.get(), &config) == ESP_OK);
+            lock_trace.taken.clear();
+            REQUIRE(esp_mqtt_client_publish(mqtt5_client.get(), "t", "x", 1, 1, 0) == -2);
+            REQUIRE(lock_trace.taken == std::vector{API_LOCK, MQTT5_STATE_LOCK, OUTBOX_LOCK});
+            REQUIRE(no_lock_held());
         }
         SECTION("outbox-full rejection clears staged MQTT 5 publish and subscribe properties") {
-            xQueueCreateMutex_IgnoreAndReturn(reinterpret_cast<QueueHandle_t>(&mtx));
             esp_transport_write_Stub(capture_last_packet_write);
             config.session.protocol_ver = MQTT_PROTOCOL_V_5;
             auto mqtt5_client = unique_mqtt_client{esp_mqtt_client_init(&config)};
@@ -774,8 +887,6 @@ SCENARIO("MQTT Client Operation")
         }
 #endif
         SECTION("Client with all allocating configuration set") {
-            xQueueCreateMutex_IgnoreAndReturn(
-                reinterpret_cast<QueueHandle_t>(&mtx));
             rc::check("esp_mqtt_client_init succeeds with arbitrary config fields",
             [&] {
                 auto char_gen = rc::gen::elementOf(char_set);
