@@ -1,4 +1,3 @@
-set(srcs test_mqtt5_client_broker.c test_mqtt5.c)
-
-idf_component_register(SRCS "${srcs}"
-                    PRIV_REQUIRES cmock test_utils mqtt nvs_flash app_update spi_flash common)
+idf_component_register(SRCS "test_mqtt5.cpp" "test_mqtt5_client_broker.cpp"
+                    PRIV_REQUIRES mqtt common
+                    WHOLE_ARCHIVE TRUE)
