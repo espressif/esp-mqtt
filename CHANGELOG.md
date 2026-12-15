@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.1](https://github.com/espressif/esp-mqtt/compare/v1.2.0...v1.2.1) (2026-12-15)
+
+
+### Bug Fixes
+
+* **mqtt5:** Use 32-bit value for subscription identifier ([a15514a](https://github.com/espressif/esp-mqtt/commit/a15514ada5fc2935994430f1a64e8c9223e9a64a))
+
 ## [1.2.0](https://github.com/espressif/esp-mqtt/compare/v1.1.0...v1.2.0) (2026-12-14)
 
 
