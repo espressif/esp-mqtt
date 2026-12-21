@@ -8,6 +8,10 @@ include:
     - component: $CI_SERVER_FQDN/ci/actions/idf-dynamic-pipeline/ci-component@main
       inputs:
           build-job-tags: ["brew", "build"]
+          job-suffix: ":idf-v6.2"
+    - component: $CI_SERVER_FQDN/ci/actions/idf-dynamic-pipeline/ci-component@main
+      inputs:
+          build-job-tags: ["brew", "build"]
           job-suffix: ":idf-v6.1"
     - component: $CI_SERVER_FQDN/ci/actions/idf-dynamic-pipeline/ci-component@main
       inputs:
@@ -37,6 +41,13 @@ generate_build_child_pipeline:idf-latest:
     needs:
         - job: pipeline_variables:idf-latest
         - job: baseline_manifest_sha:idf-latest
+          optional: true
+        - job: changed-files
+
+generate_build_child_pipeline:idf-v6.2:
+    needs:
+        - job: pipeline_variables:idf-v6.2
+        - job: baseline_manifest_sha:idf-v6.2
           optional: true
         - job: changed-files
 
@@ -77,6 +88,9 @@ generate_build_child_pipeline:idf-v5.4:
         - job: changed-files
 
 build_child_pipeline:idf-latest:
+    <<: *rules_skip_on_master_push
+
+build_child_pipeline:idf-v6.1:
     <<: *rules_skip_on_master_push
 
 build_child_pipeline:idf-v6.0:
