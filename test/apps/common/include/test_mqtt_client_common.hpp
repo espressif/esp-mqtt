@@ -10,10 +10,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
-#include <cstring>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <catch2/catch_test_macros.hpp>
 #include "freertos/FreeRTOS.h"
@@ -90,7 +90,7 @@ public:
     {
         auto *cap = static_cast<BrokerCapture *>(handler_args);
         const auto *event = static_cast<const esp_mqtt_event_t *>(event_data);
-        std::lock_guard<std::mutex> lock(cap->mutex);
+        std::scoped_lock lock(cap->mutex);
 
         switch (static_cast<esp_mqtt_event_id_t>(event_id)) {
         case MQTT_EVENT_CONNECTED:
@@ -110,8 +110,8 @@ public:
 
         case MQTT_EVENT_DATA: {
             cap->published_qos = event->qos;
-            const bool lwt_probe = event->data != nullptr && event->data_len == 6 &&
-                                   std::strncmp(event->data, "no-lwt", 6) == 0;
+            const bool lwt_probe = event->data != nullptr && event->data_len > 0 &&
+                                   std::string_view(event->data, static_cast<size_t>(event->data_len)) == "no-lwt";
 
             if (!lwt_probe) {
                 cap->lwt_messages++;
@@ -136,32 +136,32 @@ public:
 
     int qos() const
     {
-        std::lock_guard<std::mutex> lock(mutex);
+        std::scoped_lock lock(mutex);
         return published_qos;
     }
 
     int granted_qos() const
     {
-        std::lock_guard<std::mutex> lock(mutex);
+        std::scoped_lock lock(mutex);
         return granted;
     }
 
     int lwt_count() const
     {
-        std::lock_guard<std::mutex> lock(mutex);
+        std::scoped_lock lock(mutex);
         return lwt_messages;
     }
 
 #ifdef CONFIG_MQTT_PROTOCOL_5
     bool received() const
     {
-        std::lock_guard<std::mutex> lock(mutex);
+        std::scoped_lock lock(mutex);
         return server_seen;
     }
 
     esp_mqtt5_server_resp_property_t server() const
     {
-        std::lock_guard<std::mutex> lock(mutex);
+        std::scoped_lock lock(mutex);
         return server_props;
     }
 #endif
@@ -196,11 +196,11 @@ consteval std::array<char, N> make_payload(uint64_t seed = 0x9e3779b97f4a7c15ULL
 
 inline std::string unique_topic(const char *prefix)
 {
-    uint8_t mac[6] = {};
-    esp_read_mac(mac, ESP_MAC_WIFI_STA);
-    char buf[64];
-    std::snprintf(buf, sizeof(buf), "%s_%02x%02X%02X", prefix, mac[3], mac[4], mac[5]);
-    return buf;
+    std::array<uint8_t, 6> mac{};
+    esp_read_mac(mac.data(), ESP_MAC_WIFI_STA);
+    std::array<char, 64> buf{};
+    std::snprintf(buf.data(), buf.size(), "%s_%02x%02X%02X", prefix, mac[3], mac[4], mac[5]);
+    return std::string(buf.data());
 }
 
 } // namespace mqtt_test

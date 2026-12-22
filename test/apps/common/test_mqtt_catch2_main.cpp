@@ -3,6 +3,8 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  */
+#include <algorithm>
+#include <array>
 #include <atomic>
 #include <charconv>
 #include <cstdint>
@@ -10,6 +12,8 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <thread>
+#include <utility>
 #include <catch2/catch_session.hpp>
 #include <catch2/catch_test_case_info.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -22,6 +26,7 @@
 #include "esp_heap_trace.h"
 #include "esp_idf_version.h"
 #include "esp_log.h"
+#include "esp_pthread.h"
 #include "sdkconfig.h"
 
 static_assert(CONFIG_HEAP_TRACING_STACK_DEPTH >= 8,
@@ -98,10 +103,16 @@ bool is_esp_mqtt_pc(const void *pc)
         return false;
     }
 
-    return in_text_range(addr, _esp_mqtt_main_text_start, _esp_mqtt_main_text_end) ||
-           in_text_range(addr, _esp_mqtt_msg_text_start, _esp_mqtt_msg_text_end) ||
-           in_text_range(addr, _esp_mqtt_outbox_text_start, _esp_mqtt_outbox_text_end) ||
-           in_text_range(addr, _esp_mqtt_utils_text_start, _esp_mqtt_utils_text_end);
+    const std::array<std::pair<const char *, const char *>, 4> sections = {{
+            { _esp_mqtt_main_text_start, _esp_mqtt_main_text_end },
+            { _esp_mqtt_msg_text_start, _esp_mqtt_msg_text_end },
+            { _esp_mqtt_outbox_text_start, _esp_mqtt_outbox_text_end },
+            { _esp_mqtt_utils_text_start, _esp_mqtt_utils_text_end },
+        }
+    };
+    return std::ranges::any_of(sections, [addr](auto range) {
+        return in_text_range(addr, range.first, range.second);
+    });
 }
 
 bool trace_record_is_freed(const heap_trace_record_t &rec)
@@ -134,18 +145,18 @@ bool is_esp_mqtt_record(const heap_trace_record_t &rec)
 
 std::string format_leak_record(const heap_trace_record_t &rec)
 {
-    char buf[192];
-    int n = std::snprintf(buf, sizeof(buf), "  %zu B @ %p callers:", rec.size, rec.address);
+    std::array<char, 192> buf{};
+    int n = std::snprintf(buf.data(), buf.size(), "  %zu B @ %p callers:", rec.size, rec.address);
 
     for (void *pc : rec.alloced_by) {
-        if (pc == nullptr || n <= 0 || static_cast<size_t>(n) >= sizeof(buf)) {
+        if (pc == nullptr || n <= 0 || static_cast<size_t>(n) >= buf.size()) {
             break;
         }
 
-        n += std::snprintf(buf + n, sizeof(buf) - static_cast<size_t>(n), " %p", pc);
+        n += std::snprintf(buf.data() + n, buf.size() - static_cast<size_t>(n), " %p", pc);
     }
 
-    std::string line(buf);
+    std::string line(buf.data());
     line.push_back('\n');
     return line;
 }
@@ -239,6 +250,15 @@ CATCH_REGISTER_LISTENER(HeapCheckListener)
 extern "C" void app_main(void)
 {
     ESP_LOGI(TAG, "Starting Catch2 target tests");
-    const char *argv[] = { "mqtt_target_tests", "--order", "decl", nullptr };
-    (void)Catch::Session().run(3, argv);
+    /* Run Catch2 in a pthread so pthread_self() and std::jthread work in tests. */
+    esp_pthread_cfg_t cfg = esp_pthread_get_default_config();
+    cfg.thread_name = "catch2_main";
+    cfg.stack_size = 16384;
+    cfg.prio = uxTaskPriorityGet(nullptr);
+    cfg.pin_to_core = tskNO_AFFINITY;
+    ESP_ERROR_CHECK(esp_pthread_set_cfg(&cfg));
+    std::thread([]() {
+        std::array<const char *, 4> argv = { "mqtt_target_tests", "--order", "decl", nullptr };
+        (void)Catch::Session().run(static_cast<int>(argv.size() - 1), argv.data());
+    }).detach();
 }
