@@ -447,12 +447,14 @@ esp_err_t esp_mqtt_set_config(esp_mqtt_client_handle_t client, const esp_mqtt_cl
     int out_buffer_size = config->buffer.out_size > 0 ? config->buffer.out_size : buffer_size;
 
     if (mqtt_msg_buffer_init(&client->mqtt_state.connection.outbound_message, out_buffer_size) != ESP_OK) {
+        err = ESP_ERR_NO_MEM;
         goto _mqtt_set_config_failed;
     }
 
     mqtt_msg_buffer_destroy(&client->mqtt_state.inbound_message);
 
     if (mqtt_msg_buffer_init(&client->mqtt_state.inbound_message, buffer_size) != ESP_OK) {
+        err = ESP_ERR_NO_MEM;
         goto _mqtt_set_config_failed;
     }
 
